@@ -18,7 +18,6 @@ interface ApiResponse {
   end: (chunk?: string) => void;
 }
 
-// In-memory sliding-window rate limiter & short-term duplicate-click dedup cache
 const RATE_WINDOW_MS = 60_000;
 const MAX_POSTS_PER_WINDOW = 30;
 const DEDUP_TTL_MS = 60_000;
@@ -86,18 +85,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const snapshot = await getCounters();
       return sendJson(res, 200, {
         ok: true,
-        configured: true,
         backend: snapshot.backend,
         step: INCREMENT_STEP,
         apk: snapshot.apk,
         pwa: snapshot.pwa,
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Database unavailable';
+    } catch {
       return sendJson(res, 503, {
         ok: false,
-        configured: false,
-        error: message,
+        error: 'Unable to retrieve download statistics right now.',
       });
     }
   }
@@ -108,7 +104,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (type !== 'apk' && type !== 'pwa') {
       return sendJson(res, 400, {
         ok: false,
-        error: 'Invalid download type. Expected "apk" or "pwa".',
+        error: 'Invalid download type.',
       });
     }
 
@@ -117,7 +113,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!requestId || requestId.length < 8) {
       return sendJson(res, 400, {
         ok: false,
-        error: 'Missing valid requestId for deduplicated tracking.',
+        error: 'Invalid tracking request identifier.',
       });
     }
 
@@ -132,7 +128,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (isRateLimited(clientIp)) {
       return sendJson(res, 429, {
         ok: false,
-        error: 'Too many download requests. Please wait a moment and try again.',
+        error: 'Too many requests. Please wait a moment.',
       });
     }
 
@@ -140,7 +136,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const snapshot = await incrementCounter(type as CounterType);
       const responsePayload = {
         ok: true,
-        configured: true,
         backend: snapshot.backend,
         step: INCREMENT_STEP,
         updatedType: type,
@@ -152,12 +147,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         payload: responsePayload,
       });
       return sendJson(res, 200, responsePayload);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Database error';
+    } catch {
       return sendJson(res, 503, {
         ok: false,
-        configured: false,
-        error: message,
+        error: 'Unable to update download statistics right now.',
       });
     }
   }

@@ -2,12 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export type CounterType = 'apk' | 'pwa';
+export type CounterRecordId = 'android-apk' | 'pwa-install';
 
 export interface CounterRecord {
-  id: string;
+  id: CounterRecordId;
   counter_type: CounterType;
-  initial_count: number;
-  current_count: number;
+  total_downloads: number;
+  created_at: string;
   updated_at: string;
 }
 
@@ -17,9 +18,12 @@ export interface CountersSnapshot {
   pwa: CounterRecord;
 }
 
-export const INCREMENT_STEP = 2;
-export const APK_INITIAL_BASELINE = 1000;
-export const PWA_INITIAL_BASELINE = 0;
+export const INCREMENT_STEP = 1;
+export const INITIAL_DOWNLOADS = 0;
+
+function toRecordId(type: CounterType): CounterRecordId {
+  return type === 'apk' ? 'android-apk' : 'pwa-install';
+}
 
 function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnapshot {
   const now = new Date().toISOString();
@@ -28,15 +32,15 @@ function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnap
     apk: {
       id: 'android-apk',
       counter_type: 'apk',
-      initial_count: APK_INITIAL_BASELINE,
-      current_count: APK_INITIAL_BASELINE,
+      total_downloads: INITIAL_DOWNLOADS,
+      created_at: now,
       updated_at: now,
     },
     pwa: {
       id: 'pwa-install',
       counter_type: 'pwa',
-      initial_count: PWA_INITIAL_BASELINE,
-      current_count: PWA_INITIAL_BASELINE,
+      total_downloads: INITIAL_DOWNLOADS,
+      created_at: now,
       updated_at: now,
     },
   };
@@ -46,10 +50,29 @@ function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnap
 // 1. Supabase PostgreSQL Backend (Primary Production Store)
 // ---------------------------------------------------------------------------
 function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const url = (process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? '')
+    .trim()
+    .replace(/\/+$/, '');
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
   if (!url || !serviceRoleKey) return null;
   return { url, serviceRoleKey };
+}
+
+interface SupabaseStatsRow {
+  id: string;
+  total_downloads: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapSupabaseRow(row: SupabaseStatsRow, type: CounterType): CounterRecord {
+  return {
+    id: toRecordId(type),
+    counter_type: type,
+    total_downloads: Number(row.total_downloads ?? 0),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
 }
 
 async function supabaseFetch(
@@ -68,8 +91,7 @@ async function supabaseFetch(
   });
 
   if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`Supabase error (${response.status}): ${body || response.statusText}`);
+    throw new Error(`Supabase request failed (${response.status})`);
   }
 
   return response.json();
@@ -81,35 +103,39 @@ async function readSupabaseCounters(cfg: {
 }): Promise<CountersSnapshot> {
   const rows = (await supabaseFetch(
     cfg,
-    '/rest/v1/download_counters?select=id,counter_type,initial_count,current_count,updated_at'
-  )) as CounterRecord[];
+    '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+  )) as SupabaseStatsRow[];
 
-  let apk = rows.find((r) => r.counter_type === 'apk');
-  let pwa = rows.find((r) => r.counter_type === 'pwa');
+  let apkRow = rows.find((r) => r.id === 'android-apk');
+  let pwaRow = rows.find((r) => r.id === 'pwa-install');
 
-  // Seed missing rows once without overwriting existing rows
-  if (!apk || !pwa) {
-    const defaults = makeDefaultSnapshot('supabase');
-    const missing = [!apk ? defaults.apk : null, !pwa ? defaults.pwa : null].filter(Boolean);
+  // Seed missing rows at 0 once without overwriting existing counts
+  if (!apkRow || !pwaRow) {
+    const missing = [
+      !apkRow ? { id: 'android-apk', total_downloads: INITIAL_DOWNLOADS } : null,
+      !pwaRow ? { id: 'pwa-install', total_downloads: INITIAL_DOWNLOADS } : null,
+    ].filter(Boolean);
+
     if (missing.length > 0) {
-      await supabaseFetch(cfg, '/rest/v1/download_counters?on_conflict=id', {
+      await supabaseFetch(cfg, '/rest/v1/download_stats?on_conflict=id', {
         method: 'POST',
         headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
         body: JSON.stringify(missing),
       });
       const refreshed = (await supabaseFetch(
         cfg,
-        '/rest/v1/download_counters?select=id,counter_type,initial_count,current_count,updated_at'
-      )) as CounterRecord[];
-      apk = refreshed.find((r) => r.counter_type === 'apk') ?? defaults.apk;
-      pwa = refreshed.find((r) => r.counter_type === 'pwa') ?? defaults.pwa;
+        '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+      )) as SupabaseStatsRow[];
+      apkRow = refreshed.find((r) => r.id === 'android-apk');
+      pwaRow = refreshed.find((r) => r.id === 'pwa-install');
     }
   }
 
+  const defaults = makeDefaultSnapshot('supabase');
   return {
     backend: 'supabase',
-    apk: apk!,
-    pwa: pwa!,
+    apk: apkRow ? mapSupabaseRow(apkRow, 'apk') : defaults.apk,
+    pwa: pwaRow ? mapSupabaseRow(pwaRow, 'pwa') : defaults.pwa,
   };
 }
 
@@ -117,19 +143,17 @@ async function incrementSupabaseCounter(
   cfg: { url: string; serviceRoleKey: string },
   type: CounterType
 ): Promise<CountersSnapshot> {
-  const updatedRows = (await supabaseFetch(cfg, '/rest/v1/rpc/increment_download_counter', {
+  const targetId = toRecordId(type);
+  const updatedRows = (await supabaseFetch(cfg, '/rest/v1/rpc/increment_download_stats', {
     method: 'POST',
-    body: JSON.stringify({
-      target_counter_type: type,
-      step_amount: INCREMENT_STEP,
-    }),
-  })) as CounterRecord[];
+    body: JSON.stringify({ target_id: targetId }),
+  })) as SupabaseStatsRow[];
 
   const snapshot = await readSupabaseCounters(cfg);
   const updated = updatedRows[0];
   if (updated) {
-    if (updated.counter_type === 'apk') snapshot.apk = updated;
-    if (updated.counter_type === 'pwa') snapshot.pwa = updated;
+    if (updated.id === 'android-apk') snapshot.apk = mapSupabaseRow(updated, 'apk');
+    if (updated.id === 'pwa-install') snapshot.pwa = mapSupabaseRow(updated, 'pwa');
   }
   return snapshot;
 }
@@ -174,13 +198,13 @@ async function redisCommand(
   return data.result;
 }
 
-const REDIS_APK_KEY = 'biblenova:downloads:apk';
-const REDIS_PWA_KEY = 'biblenova:downloads:pwa';
+const REDIS_APK_KEY = 'biblenova:download_stats:android-apk';
+const REDIS_PWA_KEY = 'biblenova:download_stats:pwa-install';
 
 async function ensureRedisSeeded(cfg: { url: string; token: string }) {
   await Promise.all([
-    redisCommand(cfg, ['SETNX', REDIS_APK_KEY, APK_INITIAL_BASELINE]),
-    redisCommand(cfg, ['SETNX', REDIS_PWA_KEY, PWA_INITIAL_BASELINE]),
+    redisCommand(cfg, ['SETNX', REDIS_APK_KEY, INITIAL_DOWNLOADS]),
+    redisCommand(cfg, ['SETNX', REDIS_PWA_KEY, INITIAL_DOWNLOADS]),
   ]);
 }
 
@@ -199,15 +223,15 @@ async function readRedisCounters(cfg: {
     apk: {
       id: 'android-apk',
       counter_type: 'apk',
-      initial_count: APK_INITIAL_BASELINE,
-      current_count: Number(apkRaw ?? APK_INITIAL_BASELINE),
+      total_downloads: Number(apkRaw ?? INITIAL_DOWNLOADS),
+      created_at: now,
       updated_at: now,
     },
     pwa: {
       id: 'pwa-install',
       counter_type: 'pwa',
-      initial_count: PWA_INITIAL_BASELINE,
-      current_count: Number(pwaRaw ?? PWA_INITIAL_BASELINE),
+      total_downloads: Number(pwaRaw ?? INITIAL_DOWNLOADS),
+      created_at: now,
       updated_at: now,
     },
   };
@@ -226,7 +250,7 @@ async function incrementRedisCounter(
 // ---------------------------------------------------------------------------
 // 3. Local File Persistent Store (Strictly for Local Dev / Testing when no DB env set)
 // ---------------------------------------------------------------------------
-const LOCAL_STORE_PATH = path.resolve(process.cwd(), '.data/download-counters.json');
+const LOCAL_STORE_PATH = path.resolve(process.cwd(), '.data/download-stats.json');
 let localMutex: Promise<void> = Promise.resolve();
 
 function withLocalLock<T>(task: () => Promise<T>): Promise<T> {
@@ -244,14 +268,14 @@ async function readOrInitLocalFile(): Promise<CountersSnapshot> {
     const parsed = JSON.parse(raw) as CountersSnapshot;
     if (
       parsed?.apk &&
-      typeof parsed.apk.current_count === 'number' &&
+      typeof parsed.apk.total_downloads === 'number' &&
       parsed?.pwa &&
-      typeof parsed.pwa.current_count === 'number'
+      typeof parsed.pwa.total_downloads === 'number'
     ) {
       return { ...parsed, backend: 'local-file-dev' };
     }
   } catch {
-    // Initialize file on first run
+    // Initialize file at 0 on first run
   }
   const initial = makeDefaultSnapshot('local-file-dev');
   await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
@@ -267,7 +291,7 @@ async function incrementLocalCounter(type: CounterType): Promise<CountersSnapsho
   return withLocalLock(async () => {
     const snapshot = await readOrInitLocalFile();
     const target = type === 'apk' ? snapshot.apk : snapshot.pwa;
-    target.current_count += INCREMENT_STEP;
+    target.total_downloads += INCREMENT_STEP;
     target.updated_at = new Date().toISOString();
 
     const tempPath = `${LOCAL_STORE_PATH}.${Date.now()}.tmp`;
@@ -293,9 +317,7 @@ export async function getCounters(): Promise<CountersSnapshot> {
   if (redis) return readRedisCounters(redis);
 
   if (isProductionWithoutDb()) {
-    throw new Error(
-      'Persistent database not configured. Set SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY (or UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN).'
-    );
+    throw new Error('Database connection unavailable.');
   }
 
   return readLocalCounters();
@@ -309,9 +331,7 @@ export async function incrementCounter(type: CounterType): Promise<CountersSnaps
   if (redis) return incrementRedisCounter(redis, type);
 
   if (isProductionWithoutDb()) {
-    throw new Error(
-      'Persistent database not configured. Set SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY (or UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN).'
-    );
+    throw new Error('Database connection unavailable.');
   }
 
   return incrementLocalCounter(type);

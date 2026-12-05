@@ -57,7 +57,7 @@ function useAnimatedNumber(target: number | null, durationMs = 550): number | nu
 }
 
 export function LiveDownloadCounter() {
-  const { apkCount, pwaCount, isLoading, isConfigured } = useDownloadCounter();
+  const { apkCount, pwaCount, isLoading, isAvailable } = useDownloadCounter();
   const animatedApkCount = useAnimatedNumber(apkCount);
   const animatedPwaCount = useAnimatedNumber(pwaCount);
 
@@ -89,14 +89,14 @@ export function LiveDownloadCounter() {
 
         <div className="mt-4 min-h-[3.25rem] flex items-center justify-center">
           {isLoading ? (
-            <div className="h-10 w-36 animate-pulse rounded-xl bg-white/10" />
-          ) : isConfigured && animatedApkCount !== null ? (
+            <div className="h-10 w-32 animate-pulse rounded-xl bg-white/10" />
+          ) : isAvailable && animatedApkCount !== null ? (
             <div className="font-display text-4xl font-extrabold tracking-tight gradient-text-gold sm:text-5xl tabular-nums">
-              {animatedApkCount.toLocaleString()}+
+              {animatedApkCount.toLocaleString()}
             </div>
           ) : (
-            <div className="rounded-xl border border-amber-300/25 bg-amber-400/10 px-4 py-2 text-xs font-medium text-amber-100">
-              Live counter requires database configuration
+            <div className="font-display text-3xl font-bold tracking-tight text-slate-300">
+              &mdash;
             </div>
           )}
         </div>
@@ -106,8 +106,12 @@ export function LiveDownloadCounter() {
         </p>
 
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400">
-          <span>Tracks initiated download requests</span>
-          {isConfigured && animatedPwaCount !== null && animatedPwaCount > 0 && (
+          <span>
+            {isAvailable
+              ? 'Real-time initiated downloads'
+              : 'Live stats temporarily unavailable'}
+          </span>
+          {isAvailable && animatedPwaCount !== null && animatedPwaCount > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/25 bg-sky-500/10 px-2.5 py-0.5 text-sky-200">
               <Smartphone className="h-3 w-3" />
               <span>PWA Installs: {animatedPwaCount.toLocaleString()}</span>

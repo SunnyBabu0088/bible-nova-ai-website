@@ -1,82 +1,86 @@
 -- ============================================================================
--- Bible Nova AI — Persistent Download Counters Schema (Supabase / PostgreSQL)
+-- Bible Nova AI — Persistent Download Stats Schema (Supabase / PostgreSQL)
 -- ============================================================================
 -- Run this script once in your Supabase SQL Editor.
 -- Safe to re-run: ON CONFLICT DO NOTHING guarantees existing counts are never reset.
 
-create table if not exists public.download_counters (
+create table if not exists public.download_stats (
   id text primary key,
-  counter_type text not null unique check (counter_type in ('apk', 'pwa')),
-  initial_count integer not null,
-  current_count integer not null,
+  total_downloads bigint not null default 0 check (total_downloads >= 0),
+  created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- Seed initial baselines only once (never resets on subsequent runs or deployments)
-insert into public.download_counters (id, counter_type, initial_count, current_count)
+-- Seed initial records at 0 only if no record exists
+insert into public.download_stats (id, total_downloads)
 values
-  ('android-apk', 'apk', 1000, 1000),
-  ('pwa-install', 'pwa', 0, 0)
+  ('android-apk', 0),
+  ('pwa-install', 0)
 on conflict (id) do nothing;
 
--- Enable Row-Level Security so client-side JS cannot mutate counters directly
-alter table public.download_counters enable row level security;
+-- Enable Row-Level Security (RLS)
+alter table public.download_stats enable row level security;
 
--- Lock down direct mutations from public/anon roles; all writes go through the server API
-revoke all on table public.download_counters from anon, authenticated;
-grant select on table public.download_counters to service_role;
-grant insert, update on table public.download_counters to service_role;
+-- Allow public visitors (anon & authenticated) to read download counts only
+drop policy if exists "Allow public read access to download_stats" on public.download_stats;
+create policy "Allow public read access to download_stats"
+  on public.download_stats
+  for select
+  to anon, authenticated
+  using (true);
 
--- Atomic server-side increment function (+2 per valid download request)
-create or replace function public.increment_download_counter(
-  target_counter_type text,
-  step_amount integer default 2
+-- Prevent visitors from inserting, updating, or deleting counts directly
+revoke insert, update, delete on table public.download_stats from public, anon, authenticated;
+grant select on table public.download_stats to anon, authenticated;
+grant select, insert, update on table public.download_stats to service_role;
+
+-- Atomic server-side increment function (+1 per valid initiated download request)
+create or replace function public.increment_download_stats(
+  target_id text default 'android-apk'
 )
 returns table (
   id text,
-  counter_type text,
-  initial_count integer,
-  current_count integer,
+  total_downloads bigint,
+  created_at timestamptz,
   updated_at timestamptz
 )
 language plpgsql
 security invoker
 set search_path = public
 as $$
-declare
-  v_initial integer;
-  v_id text;
 begin
-  if target_counter_type not in ('apk', 'pwa') then
-    raise exception 'Invalid counter_type: %', target_counter_type;
+  if target_id not in ('android-apk', 'pwa-install') then
+    raise exception 'Invalid download_stats id: %', target_id;
   end if;
 
-  if step_amount <> 2 then
-    raise exception 'step_amount must be exactly 2';
-  end if;
-
-  -- Ensure row exists without resetting existing count
-  if target_counter_type = 'apk' then
-    v_id := 'android-apk';
-    v_initial := 1000;
-  else
-    v_id := 'pwa-install';
-    v_initial := 0;
-  end if;
-
-  insert into public.download_counters (id, counter_type, initial_count, current_count)
-  values (v_id, target_counter_type, v_initial, v_initial)
-  on conflict (counter_type) do nothing;
+  -- Ensure record exists at 0 without resetting an existing value
+  insert into public.download_stats (id, total_downloads)
+  values (target_id, 0)
+  on conflict (id) do nothing;
 
   return query
-  update public.download_counters as dc
+  update public.download_stats as ds
   set
-    current_count = dc.current_count + step_amount,
+    total_downloads = ds.total_downloads + 1,
     updated_at = now()
-  where dc.counter_type = target_counter_type
-  returning dc.id, dc.counter_type, dc.initial_count, dc.current_count, dc.updated_at;
+  where ds.id = target_id
+  returning ds.id, ds.total_downloads, ds.created_at, ds.updated_at;
 end;
 $$;
 
-revoke all on function public.increment_download_counter(text, integer) from public, anon, authenticated;
-grant execute on function public.increment_download_counter(text, integer) to service_role;
+revoke all on function public.increment_download_stats(text) from public, anon, authenticated;
+grant execute on function public.increment_download_stats(text) to service_role;
+
+-- Enable Supabase Realtime updates on public.download_stats
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin
+      alter publication supabase_realtime add table public.download_stats;
+    exception
+      when duplicate_object then
+        null;
+    end;
+  end if;
+end;
+$$;

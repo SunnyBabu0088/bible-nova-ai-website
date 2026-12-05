@@ -6,45 +6,41 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { getPublicSupabaseClient } from '../lib/supabaseClient';
 
 export type DownloadCounterType = 'apk' | 'pwa';
 
 interface CounterRecordDto {
-  id: string;
+  id: 'android-apk' | 'pwa-install';
   counter_type: DownloadCounterType;
-  initial_count: number;
-  current_count: number;
+  total_downloads: number;
+  created_at: string;
   updated_at: string;
 }
 
 interface ApiCounterResponse {
   ok: boolean;
-  configured?: boolean;
   backend?: string;
   apk?: CounterRecordDto;
   pwa?: CounterRecordDto;
-  error?: string;
 }
 
 interface TrackResult {
   ok: boolean;
   apkCount?: number;
   pwaCount?: number;
-  error?: string;
 }
 
 interface DownloadCounterContextValue {
   apkCount: number | null;
   pwaCount: number | null;
   isLoading: boolean;
-  isConfigured: boolean;
-  backend: string | null;
-  error: string | null;
+  isAvailable: boolean;
   refreshCounts: () => Promise<void>;
   trackDownload: (type: DownloadCounterType) => Promise<TrackResult>;
 }
 
-const POLL_INTERVAL_MS = 6000;
+const POLL_INTERVAL_MS = 8000;
 
 const DownloadCounterContext = createContext<DownloadCounterContextValue | null>(null);
 
@@ -59,27 +55,45 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
   const [apkCount, setApkCount] = useState<number | null>(null);
   const [pwaCount, setPwaCount] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isConfigured, setIsConfigured] = useState(true);
-  const [backend, setBackend] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [isAvailable, setIsAvailable] = useState(false);
 
   const inFlightTrackRef = useRef<Record<DownloadCounterType, boolean>>({
     apk: false,
     pwa: false,
   });
+  const realtimeSubscribedRef = useRef(false);
 
   const applySnapshot = useCallback((data: ApiCounterResponse) => {
-    if (typeof data.apk?.current_count === 'number') {
-      setApkCount(data.apk.current_count);
+    if (typeof data.apk?.total_downloads === 'number') {
+      setApkCount(data.apk.total_downloads);
     }
-    if (typeof data.pwa?.current_count === 'number') {
-      setPwaCount(data.pwa.current_count);
+    if (typeof data.pwa?.total_downloads === 'number') {
+      setPwaCount(data.pwa.total_downloads);
     }
-    if (data.backend) {
-      setBackend(data.backend);
+    setIsAvailable(true);
+  }, []);
+
+  const readPublicSupabaseFallback = useCallback(async (): Promise<boolean> => {
+    const supabase = getPublicSupabaseClient();
+    if (!supabase) return false;
+
+    const { data, error } = await supabase
+      .from('download_stats')
+      .select('id,total_downloads');
+
+    if (error || !data) return false;
+
+    const apkRow = data.find((r) => r.id === 'android-apk');
+    const pwaRow = data.find((r) => r.id === 'pwa-install');
+
+    if (apkRow && typeof apkRow.total_downloads === 'number') {
+      setApkCount(Number(apkRow.total_downloads));
     }
-    setIsConfigured(data.configured !== false);
-    setError(null);
+    if (pwaRow && typeof pwaRow.total_downloads === 'number') {
+      setPwaCount(Number(pwaRow.total_downloads));
+    }
+    setIsAvailable(true);
+    return true;
   }, []);
 
   const refreshCounts = useCallback(async () => {
@@ -91,30 +105,31 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
       });
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.includes('application/json')) {
-        throw new Error('Download counter API is unavailable in this environment.');
-      }
-
-      const data = (await response.json()) as ApiCounterResponse;
-      if (!response.ok || !data.ok) {
-        if (data.configured === false) {
-          setIsConfigured(false);
+      if (response.ok && contentType.includes('application/json')) {
+        const data = (await response.json()) as ApiCounterResponse;
+        if (data.ok) {
+          applySnapshot(data);
+          return;
         }
-        setError(data.error || 'Could not load live download count.');
-        return;
       }
 
-      applySnapshot(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach download counter.');
+      const fallbackOk = await readPublicSupabaseFallback();
+      if (!fallbackOk) {
+        setIsAvailable(false);
+      }
+    } catch {
+      const fallbackOk = await readPublicSupabaseFallback().catch(() => false);
+      if (!fallbackOk) {
+        setIsAvailable(false);
+      }
     } finally {
       setIsLoading(false);
     }
-  }, [applySnapshot]);
+  }, [applySnapshot, readPublicSupabaseFallback]);
 
-  // Initial load + efficient visibility-aware polling for real-time updates across visitors
+  // Initial load + visibility-aware polling backup
   useEffect(() => {
-    refreshCounts();
+    void refreshCounts();
 
     const pollId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -138,10 +153,42 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
     };
   }, [refreshCounts]);
 
+  // Deduplicated Supabase Realtime subscription when public Realtime keys are configured
+  useEffect(() => {
+    const supabase = getPublicSupabaseClient();
+    if (!supabase || realtimeSubscribedRef.current) return;
+
+    realtimeSubscribedRef.current = true;
+    const channel = supabase
+      .channel('download-stats-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'download_stats' },
+        (payload) => {
+          const row = payload.new as { id?: string; total_downloads?: number } | undefined;
+          if (!row || typeof row.total_downloads !== 'number') return;
+
+          if (row.id === 'android-apk') {
+            setApkCount(Number(row.total_downloads));
+            setIsAvailable(true);
+          } else if (row.id === 'pwa-install') {
+            setPwaCount(Number(row.total_downloads));
+            setIsAvailable(true);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      realtimeSubscribedRef.current = false;
+      void supabase.removeChannel(channel);
+    };
+  }, []);
+
   const trackDownload = useCallback(
     async (type: DownloadCounterType): Promise<TrackResult> => {
       if (inFlightTrackRef.current[type]) {
-        return { ok: false, error: 'Download tracking already in progress.' };
+        return { ok: false };
       }
 
       inFlightTrackRef.current[type] = true;
@@ -159,32 +206,23 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
         });
 
         const contentType = (response.headers.get('content-type') || '').toLowerCase();
-        if (!contentType.includes('application/json')) {
-          return { ok: false, error: 'Invalid response from download tracking endpoint.' };
+        if (!response.ok || !contentType.includes('application/json')) {
+          return { ok: false };
         }
 
         const data = (await response.json()) as ApiCounterResponse;
-        if (!response.ok || !data.ok) {
-          if (data.configured === false) {
-            setIsConfigured(false);
-          }
-          return {
-            ok: false,
-            error: data.error || 'Download counter update failed.',
-          };
+        if (!data.ok) {
+          return { ok: false };
         }
 
         applySnapshot(data);
         return {
           ok: true,
-          apkCount: data.apk?.current_count,
-          pwaCount: data.pwa?.current_count,
+          apkCount: data.apk?.total_downloads,
+          pwaCount: data.pwa?.total_downloads,
         };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : 'Network error updating counter.',
-        };
+      } catch {
+        return { ok: false };
       } finally {
         inFlightTrackRef.current[type] = false;
       }
@@ -198,9 +236,7 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
         apkCount,
         pwaCount,
         isLoading,
-        isConfigured,
-        backend,
-        error,
+        isAvailable,
         refreshCounts,
         trackDownload,
       }}

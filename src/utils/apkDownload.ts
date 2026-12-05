@@ -57,7 +57,7 @@ export async function triggerVerifiedApkDownload({
     }
   }
 
-  // 1-3. Send tracking request -> atomic +2 increment in DB -> return updated count & update UI
+  // 1-3. Send tracking request -> atomic +1 increment in DB -> return updated count & update UI
   await trackDownload('apk');
 
   // 4. Start the actual browser download
