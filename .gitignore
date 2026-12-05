@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Env files
+.env
+.env.local
+.env.*.local
+
+# Vercel local link metadata
+.vercel/
+
+# Editor & OS
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
