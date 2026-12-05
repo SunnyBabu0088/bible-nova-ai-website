@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Download, Loader2, Menu, X } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo';
 import { siteConfig } from '../../config/siteConfig';
+import { useApkMetadata } from '../../hooks/useApkMetadata';
+import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 import { useToast } from '../../hooks/useToast';
+import { triggerVerifiedApkDownload } from '../../utils/apkDownload';
 
 const NAV_ITEMS = [
   { label: 'Home', to: '/' },
@@ -45,8 +48,16 @@ export function Navbar() {
   const [isDownloading, setIsDownloading] = useState(false);
   const location = useLocation();
   const { showToast } = useToast();
+  const apkMeta = useApkMetadata();
+  const { trackDownload } = useDownloadCounter();
 
-  const { ANDROID_APK_URL, ANDROID_APK_FILENAME } = siteConfig.downloads;
+  const {
+    ANDROID_APK_URL,
+    ANDROID_APK_FILENAME,
+    ANDROID_APK_VERSION,
+    ANDROID_APK_SIZE,
+    APP_DISPLAY_NAME,
+  } = siteConfig.downloads;
   const isChristmas = siteConfig.christmasBanner.enabled;
 
   useEffect(() => {
@@ -69,16 +80,26 @@ export function Navbar() {
     return () => window.removeEventListener('keydown', handleKey);
   }, [mobileOpen]);
 
-  const handleApkDownloadClick = () => {
+  const handleApkDownloadClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    if (isDownloading) return;
+
     setIsDownloading(true);
-    showToast({
-      variant: 'info',
-      title: `Starting ${ANDROID_APK_FILENAME} download`,
-      description: 'Saving through your browser download manager.',
-    });
-    window.setTimeout(() => {
-      setIsDownloading(false);
-    }, 2400);
+    try {
+      await triggerVerifiedApkDownload({
+        url: ANDROID_APK_URL,
+        filename: ANDROID_APK_FILENAME,
+        appName: APP_DISPLAY_NAME,
+        version: ANDROID_APK_VERSION,
+        sizeLabel: apkMeta.formattedSize || ANDROID_APK_SIZE,
+        trackDownload,
+        showToast,
+      });
+    } finally {
+      window.setTimeout(() => {
+        setIsDownloading(false);
+      }, 1800);
+    }
   };
 
   return (

@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { Clock, Download, Loader2 } from 'lucide-react';
 import { siteConfig } from '../../config/siteConfig';
 import { useApkMetadata } from '../../hooks/useApkMetadata';
+import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 import { useToast } from '../../hooks/useToast';
+import { triggerVerifiedApkDownload } from '../../utils/apkDownload';
 
 interface ApkDownloadButtonProps {
   className?: string;
@@ -18,6 +20,7 @@ export function ApkDownloadButton({
   const { showToast } = useToast();
   const [isStarting, setIsStarting] = useState(false);
   const apkMeta = useApkMetadata();
+  const { trackDownload } = useDownloadCounter();
 
   const {
     ANDROID_APK_URL,
@@ -30,18 +33,26 @@ export function ApkDownloadButton({
   const displaySize = apkMeta.formattedSize || ANDROID_APK_SIZE;
   const hasApk = Boolean(ANDROID_APK_URL) && (apkMeta.isAvailable || apkMeta.isLoading);
 
-  const handleDownloadClick = () => {
+  const handleDownloadClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    if (isStarting) return;
+
     setIsStarting(true);
-    showToast({
-      variant: 'info',
-      title: `Downloading ${ANDROID_APK_FILENAME}`,
-      description: `${APP_DISPLAY_NAME} ${ANDROID_APK_VERSION}${
-        displaySize ? ` (${displaySize})` : ''
-      } — Saving to your Downloads folder.`,
-    });
-    window.setTimeout(() => {
-      setIsStarting(false);
-    }, 2500);
+    try {
+      await triggerVerifiedApkDownload({
+        url: ANDROID_APK_URL,
+        filename: ANDROID_APK_FILENAME,
+        appName: APP_DISPLAY_NAME,
+        version: ANDROID_APK_VERSION,
+        sizeLabel: displaySize,
+        trackDownload,
+        showToast,
+      });
+    } finally {
+      window.setTimeout(() => {
+        setIsStarting(false);
+      }, 1800);
+    }
   };
 
   if (!hasApk) {
@@ -69,7 +80,9 @@ export function ApkDownloadButton({
       aria-busy={isStarting}
       className={`inline-flex w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-6 ${
         compact ? 'py-3 text-xs sm:text-sm' : 'py-4 text-sm'
-      } font-semibold text-white shadow-lg ring-1 ring-white/20 transition hover:brightness-110 ${className}`}
+      } font-semibold text-white shadow-lg ring-1 ring-white/20 transition hover:brightness-110 ${
+        isStarting ? 'pointer-events-none opacity-85' : ''
+      } ${className}`}
     >
       {isStarting ? (
         <Loader2 className="h-4 w-4 animate-spin text-amber-200" />

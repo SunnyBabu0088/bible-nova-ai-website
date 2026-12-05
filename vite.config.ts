@@ -45,11 +45,66 @@ function apkHeadersPlugin(): Plugin {
   };
 }
 
+function devApiPlugin(): Plugin {
+  return {
+    name: 'dev-api-plugin',
+    configureServer(server) {
+      server.middlewares.use('/api/downloads', async (req, res, next) => {
+        try {
+          const nodeReq = req as unknown as {
+            method?: string;
+            headers: Record<string, string | string[] | undefined>;
+            socket?: { remoteAddress?: string };
+            setEncoding?: (encoding: string) => void;
+            on: (event: string, cb: (arg?: unknown) => void) => void;
+          };
+          nodeReq.setEncoding?.('utf8');
+          let rawBody = '';
+          await new Promise<void>((resolve, reject) => {
+            nodeReq.on('data', (chunk) => {
+              rawBody += String(chunk ?? '');
+            });
+            nodeReq.on('end', () => resolve());
+            nodeReq.on('error', (err) => reject(err));
+          });
+
+          const mod = await server.ssrLoadModule('/api/downloads.ts');
+          const handler = mod.default as (
+            apiReq: {
+              method?: string;
+              headers: Record<string, string | string[] | undefined>;
+              body?: unknown;
+              socket?: { remoteAddress?: string };
+            },
+            apiRes: {
+              statusCode: number;
+              setHeader: (name: string, value: string) => void;
+              end: (chunk?: string) => void;
+            }
+          ) => Promise<void>;
+
+          await handler(
+            {
+              method: nodeReq.method,
+              headers: nodeReq.headers,
+              body: rawBody || undefined,
+              socket: nodeReq.socket,
+            },
+            res
+          );
+        } catch (err) {
+          next(err);
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), apkHeadersPlugin()],
+  plugins: [react(), tailwindcss(), apkHeadersPlugin(), devApiPlugin()],
   server: {
     watch: {
-      ignored: ['**/public/downloads/**'],
+      ignored: ['**/public/downloads/**', '**/.data/**'],
     },
   },
   build: {

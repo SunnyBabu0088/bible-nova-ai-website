@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { DownloadCounterProvider } from './hooks/useDownloadCounter';
 import { ToastProvider } from './hooks/useToast';
 import { Layout } from './components/layout/Layout';
 import { HomePage } from './pages/HomePage';
@@ -24,23 +25,25 @@ export function App() {
 
   return (
     <ToastProvider>
-      <BrowserRouter>
-        <Layout onRegisterPopupTrigger={handleRegisterPopupTrigger}>
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/about" element={<AboutPage />} />
-            <Route path="/features" element={<FeaturesPage />} />
-            <Route
-              path="/download"
-              element={<DownloadPage onOpenPlayStorePopup={triggerPlayStorePopup} />}
-            />
-            <Route path="/contact" element={<ContactPage />} />
-            <Route path="/privacy" element={<PrivacyPage />} />
-            <Route path="/terms" element={<TermsPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Layout>
-      </BrowserRouter>
+      <DownloadCounterProvider>
+        <BrowserRouter>
+          <Layout onRegisterPopupTrigger={handleRegisterPopupTrigger}>
+            <Routes>
+              <Route path="/" element={<HomePage />} />
+              <Route path="/about" element={<AboutPage />} />
+              <Route path="/features" element={<FeaturesPage />} />
+              <Route
+                path="/download"
+                element={<DownloadPage onOpenPlayStorePopup={triggerPlayStorePopup} />}
+              />
+              <Route path="/contact" element={<ContactPage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Layout>
+        </BrowserRouter>
+      </DownloadCounterProvider>
     </ToastProvider>
   );
 }
