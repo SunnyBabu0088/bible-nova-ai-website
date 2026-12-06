@@ -131,13 +131,22 @@ function htmlAdSensePlugin(): Plugin {
           : '';
       if (!pubId) return html;
 
-      return [
-        {
+      const tags: {
+        tag: string;
+        attrs: Record<string, string | boolean>;
+        injectTo: 'head';
+      }[] = [];
+
+      if (!/name=["']google-adsense-account["']/i.test(html)) {
+        tags.push({
           tag: 'meta',
           attrs: { name: 'google-adsense-account', content: pubId },
           injectTo: 'head',
-        },
-        {
+        });
+      }
+
+      if (!/pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle\.js/i.test(html)) {
+        tags.push({
           tag: 'script',
           attrs: {
             async: true,
@@ -146,8 +155,10 @@ function htmlAdSensePlugin(): Plugin {
             'data-adsense-client': pubId,
           },
           injectTo: 'head',
-        },
-      ];
+        });
+      }
+
+      return tags.length > 0 ? tags : html;
     },
   };
 }

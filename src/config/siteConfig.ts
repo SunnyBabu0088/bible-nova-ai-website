@@ -69,9 +69,9 @@ export const siteConfig = {
     ] satisfies SocialLinkItem[]
   ).filter((item) => Boolean(item.url)),
 
-  // Google AdSense configuration (leave blank until approved & provided)
+  // Google AdSense configuration (slot IDs stay empty until ad units are created after approval)
   adsense: {
-    ADSENSE_PUBLISHER_ID: cleanString(env.VITE_ADSENSE_PUBLISHER_ID),
+    ADSENSE_PUBLISHER_ID: cleanString(env.VITE_ADSENSE_PUBLISHER_ID) || 'ca-pub-7053398139042366',
     ADSENSE_SLOT_HOME: cleanString(env.VITE_ADSENSE_SLOT_HOME),
     ADSENSE_SLOT_FEATURES: cleanString(env.VITE_ADSENSE_SLOT_FEATURES),
     ADSENSE_SLOT_DOWNLOAD: cleanString(env.VITE_ADSENSE_SLOT_DOWNLOAD),

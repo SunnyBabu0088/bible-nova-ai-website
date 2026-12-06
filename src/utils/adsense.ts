@@ -49,10 +49,7 @@ export function loadAdSenseScript(
     'script[data-adsense-client], script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
   );
   if (existing) {
-    if (existing.dataset.adsenseLoaded === 'true' || !existing.dataset.adsenseClient) {
-      return Promise.resolve(true);
-    }
-    if (scriptLoadPromise) return scriptLoadPromise;
+    return scriptLoadPromise ?? Promise.resolve(true);
   }
 
   if (scriptLoadPromise) return scriptLoadPromise;

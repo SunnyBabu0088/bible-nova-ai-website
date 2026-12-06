@@ -28,7 +28,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   const rawPublisherId =
-    process.env.ADSENSE_PUBLISHER_ID ?? process.env.VITE_ADSENSE_PUBLISHER_ID ?? '';
+    process.env.ADSENSE_PUBLISHER_ID ??
+    process.env.VITE_ADSENSE_PUBLISHER_ID ??
+    'ca-pub-7053398139042366';
   const pubId = normalizeAdsTxtPubId(rawPublisherId);
 
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
