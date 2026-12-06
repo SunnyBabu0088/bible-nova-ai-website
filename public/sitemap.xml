@@ -1,37 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://biblenova.ai/</loc>
+    <loc>https://biblenovaai.website/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/about</loc>
+    <loc>https://biblenovaai.website/about</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/features</loc>
+    <loc>https://biblenovaai.website/features</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/download</loc>
+    <loc>https://biblenovaai.website/download</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/contact</loc>
+    <loc>https://biblenovaai.website/contact</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/privacy</loc>
+    <loc>https://biblenovaai.website/privacy</loc>
     <changefreq>yearly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
-    <loc>https://biblenova.ai/terms</loc>
+    <loc>https://biblenovaai.website/terms</loc>
     <changefreq>yearly</changefreq>
     <priority>0.5</priority>
   </url>

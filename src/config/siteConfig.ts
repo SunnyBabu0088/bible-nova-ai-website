@@ -25,7 +25,7 @@ function cleanString(value: string | undefined): string {
 export const siteConfig = {
   brandName: 'Bible Nova AI',
   tagline: 'Your Personal Bible Study Companion.',
-  siteUrl: cleanString(env.VITE_SITE_URL) || 'https://biblenova.ai',
+  siteUrl: cleanString(env.VITE_SITE_URL) || 'https://biblenovaai.website',
 
   // Christmas Banner configuration (set VITE_SHOW_CHRISTMAS_BANNER=false to disable after season)
   christmasBanner: {

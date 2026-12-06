@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://biblenova.ai/sitemap.xml
+Sitemap: https://biblenovaai.website/sitemap.xml

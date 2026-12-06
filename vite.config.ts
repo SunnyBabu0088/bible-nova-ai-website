@@ -117,8 +117,43 @@ function devApiPlugin(): Plugin {
   };
 }
 
+function htmlAdSensePlugin(): Plugin {
+  return {
+    name: 'html-adsense-plugin',
+    transformIndexHtml(html) {
+      const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+        ?.env;
+      const raw = (env?.VITE_ADSENSE_PUBLISHER_ID ?? env?.ADSENSE_PUBLISHER_ID ?? '').trim();
+      const pubId = /^ca-pub-\d{16}$/.test(raw)
+        ? raw
+        : /^pub-\d{16}$/.test(raw)
+          ? `ca-${raw}`
+          : '';
+      if (!pubId) return html;
+
+      return [
+        {
+          tag: 'meta',
+          attrs: { name: 'google-adsense-account', content: pubId },
+          injectTo: 'head',
+        },
+        {
+          tag: 'script',
+          attrs: {
+            async: true,
+            src: `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${pubId}`,
+            crossorigin: 'anonymous',
+            'data-adsense-client': pubId,
+          },
+          injectTo: 'head',
+        },
+      ];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), apkHeadersPlugin(), devApiPlugin()],
+  plugins: [react(), tailwindcss(), apkHeadersPlugin(), devApiPlugin(), htmlAdSensePlugin()],
   server: {
     watch: {
       ignored: ['**/public/downloads/**', '**/.data/**'],

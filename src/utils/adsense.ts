@@ -45,9 +45,11 @@ export function loadAdSenseScript(
   window.adsbygoogle = window.adsbygoogle || [];
   window.adsbygoogle.requestNonPersonalizedAds = nonPersonalized ? 1 : 0;
 
-  const existing = document.querySelector<HTMLScriptElement>('script[data-adsense-client]');
+  const existing = document.querySelector<HTMLScriptElement>(
+    'script[data-adsense-client], script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
+  );
   if (existing) {
-    if (existing.dataset.adsenseLoaded === 'true') {
+    if (existing.dataset.adsenseLoaded === 'true' || !existing.dataset.adsenseClient) {
       return Promise.resolve(true);
     }
     if (scriptLoadPromise) return scriptLoadPromise;
