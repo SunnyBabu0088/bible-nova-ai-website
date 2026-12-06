@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, BookOpen, Compass, HeartHandshake, Sparkles } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, HeartHandshake, Mail, Sparkles } from 'lucide-react';
 import { PageMeta } from '../components/common/PageMeta';
 import { AmbientParticles } from '../components/common/AmbientParticles';
 import { AdUnit } from '../components/ads/AdUnit';
@@ -138,7 +138,33 @@ export function AboutPage() {
             })}
           </div>
 
-          <div className="mt-12 text-center">
+          {/* Need Help? Support Section */}
+          <div className="glass-panel mt-12 flex flex-col items-center justify-between gap-5 rounded-3xl p-7 text-center sm:flex-row sm:text-left">
+            <div>
+              <h3 className="font-display text-xl font-bold text-white">Need Help?</h3>
+              <p className="mt-1.5 text-sm text-slate-300">
+                For questions, feedback, or assistance, contact our support team.
+              </p>
+              <p className="mt-2 text-sm text-slate-300">
+                Email:{' '}
+                <a
+                  href={`mailto:${siteConfig.contact.officialEmail}`}
+                  className="font-semibold text-amber-200 hover:underline"
+                >
+                  {siteConfig.contact.officialEmail}
+                </a>
+              </p>
+            </div>
+            <a
+              href={`mailto:${siteConfig.contact.officialEmail}`}
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-400/10 px-5 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/20"
+            >
+              <Mail className="h-4 w-4" />
+              <span>Email Support</span>
+            </a>
+          </div>
+
+          <div className="mt-10 text-center">
             <Link
               to="/download"
               className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-blue-600 px-7 py-3.5 text-sm font-semibold text-white shadow-lg ring-1 ring-white/20 transition hover:brightness-110"

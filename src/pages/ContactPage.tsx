@@ -312,7 +312,7 @@ export function ContactPage() {
                       className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/5 px-5 py-3.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white"
                     >
                       <Mail className="h-4 w-4 text-amber-200" />
-                      <span>Open in Email App</span>
+                      <span>Send Email</span>
                     </a>
                   )}
                 </div>
@@ -326,27 +326,29 @@ export function ContactPage() {
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-400/15 text-amber-200 ring-1 ring-amber-300/25">
                 <Mail className="h-5 w-5" />
               </div>
-              <h2 className="mt-4 font-display text-xl font-bold text-white">Official Email</h2>
-              {officialEmail ? (
-                <p className="mt-2 text-sm text-slate-300">
-                  Reach our team directly at{' '}
-                  <a
-                    href={`mailto:${officialEmail}`}
-                    className="font-semibold text-amber-200 hover:underline"
-                  >
-                    {officialEmail}
-                  </a>
-                  .
-                </p>
-              ) : (
-                <p className="mt-2 text-sm leading-relaxed text-slate-400">
-                  Official support email is configurable via{' '}
-                  <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-slate-200">
-                    VITE_CONTACT_EMAIL
-                  </code>
-                  . Once set, it appears here automatically.
-                </p>
-              )}
+              <h2 className="mt-4 font-display text-xl font-bold text-white">Contact Support</h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                Have questions, technical issues, or feedback? Reach our official support team
+                directly by email.
+              </p>
+              <div className="mt-4 rounded-2xl border border-white/10 bg-[#080d24]/80 px-4 py-3">
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Official Support Email
+                </span>
+                <a
+                  href={`mailto:${officialEmail}`}
+                  className="mt-1 inline-block break-all text-sm font-semibold text-amber-200 hover:underline sm:text-base"
+                >
+                  {officialEmail}
+                </a>
+              </div>
+              <a
+                href={`mailto:${officialEmail}?subject=${encodeURIComponent('Bible Nova AI Support')}`}
+                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-lg ring-1 ring-white/20 transition hover:brightness-110"
+              >
+                <Mail className="h-4 w-4 text-amber-200" />
+                <span>Send Email</span>
+              </a>
             </div>
 
             <div className="glass-card rounded-3xl p-7">

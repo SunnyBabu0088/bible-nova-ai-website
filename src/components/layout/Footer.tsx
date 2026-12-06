@@ -104,7 +104,7 @@ export function Footer({ onOpenPlayStorePopup }: FooterProps) {
           {/* Legal & Contact */}
           <div>
             <h3 className="font-display text-sm font-semibold uppercase tracking-wider text-amber-200/90">
-              Legal &amp; Support
+              Contact &amp; Support
             </h3>
             <ul className="mt-4 space-y-2.5 text-sm text-slate-400">
               <li>
@@ -131,17 +131,15 @@ export function Footer({ onOpenPlayStorePopup }: FooterProps) {
                   Support &amp; Inquiries
                 </Link>
               </li>
-              {siteConfig.contact.officialEmail && (
-                <li>
-                  <a
-                    href={`mailto:${siteConfig.contact.officialEmail}`}
-                    className="inline-flex items-center gap-1.5 text-slate-300 transition hover:text-amber-200"
-                  >
-                    <Mail className="h-3.5 w-3.5 text-violet-400" />
-                    <span>{siteConfig.contact.officialEmail}</span>
-                  </a>
-                </li>
-              )}
+              <li>
+                <a
+                  href={`mailto:${siteConfig.contact.officialEmail}`}
+                  className="inline-flex items-center gap-1.5 break-all text-slate-300 transition hover:text-amber-200"
+                >
+                  <Mail className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>Email: {siteConfig.contact.officialEmail}</span>
+                </a>
+              </li>
             </ul>
           </div>
         </div>

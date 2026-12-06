@@ -56,7 +56,7 @@ export const siteConfig = {
   contact: {
     formEndpoint: cleanString(env.VITE_CONTACT_FORM_ENDPOINT),
     notifyEndpoint: cleanString(env.VITE_NOTIFY_ENDPOINT),
-    officialEmail: cleanString(env.VITE_CONTACT_EMAIL),
+    officialEmail: cleanString(env.VITE_CONTACT_EMAIL) || 'support@biblenovaai.website',
   },
 
   // Only populated social links are rendered

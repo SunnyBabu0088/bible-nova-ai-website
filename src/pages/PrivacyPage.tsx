@@ -123,13 +123,15 @@ export function PrivacyPage() {
                 <h2 className="font-display text-xl font-bold text-white">7. Contact &amp; Updates</h2>
                 <p className="mt-2.5">
                   We may update this Privacy Policy as Bible Nova AI evolves and new platform
-                  features are introduced. Questions regarding privacy can be directed through our{' '}
-                  <a href="/contact" className="text-amber-200 underline hover:text-amber-100">
-                    Contact page
+                  features are introduced. For privacy-related questions, data requests, or
+                  concerns, contact:{' '}
+                  <a
+                    href={`mailto:${siteConfig.contact.officialEmail}`}
+                    className="font-semibold text-amber-200 underline hover:text-amber-100"
+                  >
+                    {siteConfig.contact.officialEmail}
                   </a>
-                  {siteConfig.contact.officialEmail
-                    ? ` or by emailing ${siteConfig.contact.officialEmail}.`
-                    : '.'}
+                  .
                 </p>
               </section>
             </div>

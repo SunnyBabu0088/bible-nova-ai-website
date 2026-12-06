@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Globe,
   Info,
+  Mail,
   MonitorSmartphone,
   ShieldCheck,
   Smartphone,
@@ -364,6 +365,35 @@ export function DownloadPage({ onOpenPlayStorePopup }: DownloadPageProps) {
               )}
             </div>
           </article>
+        </div>
+
+        {/* Download Support Note */}
+        <div className="mx-auto mt-8 max-w-6xl px-4 sm:px-6 lg:px-8">
+          <div className="glass-card flex flex-col items-start justify-between gap-3 rounded-2xl px-6 py-4 text-sm sm:flex-row sm:items-center">
+            <div>
+              <p className="font-semibold text-white">
+                Having trouble downloading or installing Bible Nova AI?
+              </p>
+              <p className="mt-0.5 text-slate-300">
+                Contact our support team:{' '}
+                <a
+                  href={`mailto:${siteConfig.contact.officialEmail}`}
+                  className="font-semibold text-amber-200 hover:underline"
+                >
+                  {siteConfig.contact.officialEmail}
+                </a>
+              </p>
+            </div>
+            <a
+              href={`mailto:${siteConfig.contact.officialEmail}?subject=${encodeURIComponent(
+                'Bible Nova AI Download Support'
+              )}`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:border-amber-300/40 hover:text-amber-200"
+            >
+              <Mail className="h-3.5 w-3.5 text-amber-300" />
+              <span>Email Support</span>
+            </a>
+          </div>
         </div>
       </section>
 

@@ -83,7 +83,15 @@ export function TermsPage() {
               <section>
                 <h2 className="font-display text-xl font-bold text-white">6. Contact</h2>
                 <p className="mt-2.5">
-                  For questions regarding these Terms and Conditions, please visit our{' '}
+                  For questions or support regarding these Terms and Conditions, please contact our
+                  official support team at{' '}
+                  <a
+                    href={`mailto:${siteConfig.contact.officialEmail}`}
+                    className="font-semibold text-amber-200 underline hover:text-amber-100"
+                  >
+                    {siteConfig.contact.officialEmail}
+                  </a>{' '}
+                  or visit our{' '}
                   <a href="/contact" className="text-amber-200 underline hover:text-amber-100">
                     Contact page
                   </a>
