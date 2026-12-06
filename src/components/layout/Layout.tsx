@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ChristmasBanner } from './ChristmasBanner';
+import { CookieConsentBanner } from './CookieConsentBanner';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 import { PlayStorePopup } from '../modals/PlayStorePopup';
@@ -79,6 +80,7 @@ export function Layout({ children, onRegisterPopupTrigger }: LayoutProps) {
       </main>
 
       <Footer onOpenPlayStorePopup={openPopup} />
+      <CookieConsentBanner />
       <PlayStorePopup open={popupOpen} onClose={handleClosePopup} />
     </div>
   );

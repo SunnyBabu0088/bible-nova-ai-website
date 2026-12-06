@@ -69,6 +69,15 @@ export const siteConfig = {
     ] satisfies SocialLinkItem[]
   ).filter((item) => Boolean(item.url)),
 
+  // Google AdSense configuration (leave blank until approved & provided)
+  adsense: {
+    ADSENSE_PUBLISHER_ID: cleanString(env.VITE_ADSENSE_PUBLISHER_ID),
+    ADSENSE_SLOT_HOME: cleanString(env.VITE_ADSENSE_SLOT_HOME),
+    ADSENSE_SLOT_FEATURES: cleanString(env.VITE_ADSENSE_SLOT_FEATURES),
+    ADSENSE_SLOT_DOWNLOAD: cleanString(env.VITE_ADSENSE_SLOT_DOWNLOAD),
+    ADSENSE_SLOT_ABOUT: cleanString(env.VITE_ADSENSE_SLOT_ABOUT),
+  },
+
   // Genuine testimonials only. Keep empty when none are verified.
   testimonials: [] as TestimonialItem[],
 } as const;

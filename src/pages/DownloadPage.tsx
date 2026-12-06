@@ -16,6 +16,7 @@ import { PageMeta } from '../components/common/PageMeta';
 import { AmbientParticles } from '../components/common/AmbientParticles';
 import { ApkDownloadButton } from '../components/common/ApkDownloadButton';
 import { LiveDownloadCounter } from '../components/common/LiveDownloadCounter';
+import { AdUnit } from '../components/ads/AdUnit';
 import { siteConfig } from '../config/siteConfig';
 import { useApkMetadata } from '../hooks/useApkMetadata';
 import { useDownloadCounter } from '../hooks/useDownloadCounter';
@@ -365,6 +366,9 @@ export function DownloadPage({ onOpenPlayStorePopup }: DownloadPageProps) {
           </article>
         </div>
       </section>
+
+      {/* CONFIGURABLE DOWNLOAD AD PLACEMENT (BELOW DOWNLOAD CARDS, AWAY FROM BUTTONS) */}
+      <AdUnit placement="download" slotId={siteConfig.adsense.ADSENSE_SLOT_DOWNLOAD} className="pb-14" />
 
       {/* Google Play Store Announcement Strip */}
       <section className="pb-24">

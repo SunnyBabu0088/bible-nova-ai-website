@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { ExternalLink, Mail, Sparkles } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo';
 import { siteConfig } from '../../config/siteConfig';
+import { useCookieConsent } from '../../hooks/useCookieConsent';
 
 interface FooterProps {
   onOpenPlayStorePopup: () => void;
@@ -9,6 +10,7 @@ interface FooterProps {
 
 export function Footer({ onOpenPlayStorePopup }: FooterProps) {
   const currentYear = new Date().getFullYear();
+  const { openConsentPreferences } = useCookieConsent();
 
   return (
     <footer className="relative border-t border-white/10 bg-[#050816]/90">
@@ -114,6 +116,15 @@ export function Footer({ onOpenPlayStorePopup }: FooterProps) {
                 <Link to="/terms" className="transition hover:text-white">
                   Terms &amp; Conditions
                 </Link>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={openConsentPreferences}
+                  className="text-left transition hover:text-white"
+                >
+                  Cookie Preferences
+                </button>
               </li>
               <li>
                 <Link to="/contact" className="transition hover:text-white">

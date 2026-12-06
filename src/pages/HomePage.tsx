@@ -6,6 +6,8 @@ import { HeroPhoneShowcase } from '../components/sections/HeroPhoneShowcase';
 import { FeaturesGrid } from '../components/sections/FeaturesGrid';
 import { ScreenshotGallery } from '../components/sections/ScreenshotGallery';
 import { TestimonialsSection } from '../components/sections/TestimonialsSection';
+import { AdUnit } from '../components/ads/AdUnit';
+import { siteConfig } from '../config/siteConfig';
 
 export function HomePage() {
   return (
@@ -130,6 +132,9 @@ export function HomePage() {
 
       {/* APP SCREENSHOT GALLERY */}
       <ScreenshotGallery />
+
+      {/* CONFIGURABLE HOME AD PLACEMENT (BETWEEN MAJOR SECTIONS) */}
+      <AdUnit placement="home" slotId={siteConfig.adsense.ADSENSE_SLOT_HOME} />
 
       {/* ABOUT PREVIEW SECTION */}
       <section className="relative py-20 sm:py-24">

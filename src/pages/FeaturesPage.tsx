@@ -3,6 +3,8 @@ import { ArrowRight, Clock, Download, Globe, Sparkles } from 'lucide-react';
 import { PageMeta } from '../components/common/PageMeta';
 import { AmbientParticles } from '../components/common/AmbientParticles';
 import { FeaturesGrid } from '../components/sections/FeaturesGrid';
+import { AdUnit } from '../components/ads/AdUnit';
+import { siteConfig } from '../config/siteConfig';
 import { UPCOMING_ITEMS } from '../data/featuresData';
 
 export function FeaturesPage() {
@@ -39,6 +41,9 @@ export function FeaturesPage() {
           <FeaturesGrid detailed />
         </div>
       </section>
+
+      {/* CONFIGURABLE FEATURES AD PLACEMENT */}
+      <AdUnit placement="features" slotId={siteConfig.adsense.ADSENSE_SLOT_FEATURES} className="pb-14" />
 
       {/* Bilingual Spotlight */}
       <section className="pb-20">

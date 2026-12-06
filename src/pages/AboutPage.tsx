@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpen, Compass, HeartHandshake, Sparkles } from 'lucide-react';
 import { PageMeta } from '../components/common/PageMeta';
 import { AmbientParticles } from '../components/common/AmbientParticles';
+import { AdUnit } from '../components/ads/AdUnit';
+import { siteConfig } from '../config/siteConfig';
 
 const WHY_ITEMS = [
   {
@@ -103,6 +105,9 @@ export function AboutPage() {
           </div>
         </div>
       </section>
+
+      {/* CONFIGURABLE ABOUT AD PLACEMENT (BETWEEN CONTENT SECTIONS) */}
+      <AdUnit placement="about" slotId={siteConfig.adsense.ADSENSE_SLOT_ABOUT} className="pb-14" />
 
       {/* Why Bible Nova AI */}
       <section className="pb-24">

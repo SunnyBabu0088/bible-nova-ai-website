@@ -39,8 +39,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API endpoints or APK binary downloads.
-  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('.apk')) return;
+  // Never intercept API endpoints, ads.txt, or APK binary downloads.
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/ads.txt' ||
+    url.pathname.endsWith('.apk')
+  ) {
+    return;
+  }
 
   // Navigation requests: network-first, fallback to cached SPA shell, then offline.html
   if (request.mode === 'navigate') {

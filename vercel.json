@@ -5,7 +5,11 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|downloads/|icons/|screenshots/|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|offline\\.html|favicon\\.svg|og-image\\.png).*)",
+      "source": "/ads.txt",
+      "destination": "/api/ads-txt"
+    },
+    {
+      "source": "/((?!api/|assets/|downloads/|icons/|screenshots/|ads\\.txt|sw\\.js|manifest\\.webmanifest|robots\\.txt|sitemap\\.xml|offline\\.html|favicon\\.svg|og-image\\.png).*)",
       "destination": "/index.html"
     }
   ],

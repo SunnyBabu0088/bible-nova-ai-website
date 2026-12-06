@@ -47,21 +47,58 @@ export function PrivacyPage() {
 
               <section>
                 <h2 className="font-display text-xl font-bold text-white">
-                  3. Local Browser Storage &amp; PWA Caching
+                  3. Local Browser Storage, Cookies &amp; PWA Caching
                 </h2>
                 <p className="mt-2.5">
                   This website uses standard browser local storage strictly for interface
                   preferences — specifically remembering whether you dismissed the seasonal
-                  Christmas banner or the Google Play Store announcement modal so they do not
-                  repeatedly interrupt your visit. If you install the Progressive Web App (PWA),
-                  our service worker caches static site assets locally on your device for faster
-                  loading and offline fallback display.
+                  Christmas banner, dismissed the Google Play Store announcement modal, or saved
+                  your cookie preferences. If you install the Progressive Web App (PWA), our service
+                  worker caches static site assets locally on your device for faster loading and
+                  offline fallback display.
                 </p>
               </section>
 
               <section>
                 <h2 className="font-display text-xl font-bold text-white">
-                  4. Security &amp; External Links
+                  4. Google AdSense &amp; Advertising Disclosures
+                </h2>
+                <p className="mt-2.5">
+                  When Google AdSense is enabled on Bible Nova AI, third-party vendors, including
+                  Google, may use cookies or device identifiers to serve advertisements based on a
+                  visitor&apos;s prior visits to this website or other websites. Google&apos;s use of
+                  advertising cookies enables it and its partners to serve ads based on your visit
+                  to Bible Nova AI and/or other sites on the Internet.
+                </p>
+                <p className="mt-2.5">
+                  Where consent is required by law, you can choose between personalized and
+                  essential-only (non-personalized) advertising using our Cookie Preferences
+                  control in the footer. You may also opt out of personalized advertising by
+                  visiting{' '}
+                  <a
+                    href="https://adssettings.google.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-200 underline hover:text-amber-100"
+                  >
+                    Google Ads Settings
+                  </a>{' '}
+                  or{' '}
+                  <a
+                    href="https://www.aboutads.info/choices/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-200 underline hover:text-amber-100"
+                  >
+                    aboutads.info
+                  </a>
+                  .
+                </p>
+              </section>
+
+              <section>
+                <h2 className="font-display text-xl font-bold text-white">
+                  5. Security &amp; External Links
                 </h2>
                 <p className="mt-2.5">
                   We follow strict security practices to protect this website and never embed
@@ -73,7 +110,7 @@ export function PrivacyPage() {
 
               <section>
                 <h2 className="font-display text-xl font-bold text-white">
-                  5. Children&apos;s Privacy
+                  6. Children&apos;s Privacy
                 </h2>
                 <p className="mt-2.5">
                   This informational website does not knowingly collect personal data from children
@@ -83,7 +120,7 @@ export function PrivacyPage() {
               </section>
 
               <section>
-                <h2 className="font-display text-xl font-bold text-white">6. Contact &amp; Updates</h2>
+                <h2 className="font-display text-xl font-bold text-white">7. Contact &amp; Updates</h2>
                 <p className="mt-2.5">
                   We may update this Privacy Policy as Bible Nova AI evolves and new platform
                   features are introduced. Questions regarding privacy can be directed through our{' '}
