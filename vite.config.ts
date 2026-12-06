@@ -49,23 +49,6 @@ function devApiPlugin(): Plugin {
   return {
     name: 'dev-api-plugin',
     configureServer(server) {
-      server.middlewares.use('/ads.txt', async (req, res, next) => {
-        try {
-          const mod = await server.ssrLoadModule('/api/ads-txt.ts');
-          const handler = mod.default as (
-            apiReq: { method?: string },
-            apiRes: {
-              statusCode: number;
-              setHeader: (name: string, value: string) => void;
-              end: (chunk?: string) => void;
-            }
-          ) => Promise<void>;
-          await handler({ method: (req as unknown as { method?: string }).method }, res);
-        } catch (err) {
-          next(err);
-        }
-      });
-
       server.middlewares.use('/api/downloads', async (req, res, next) => {
         try {
           const nodeReq = req as unknown as {
