@@ -1,4 +1,3 @@
-import type { DownloadCounterType } from '../hooks/useDownloadCounter';
 import type { ToastVariant } from '../hooks/useToast';
 
 interface TriggerApkDownloadOptions {
@@ -7,7 +6,7 @@ interface TriggerApkDownloadOptions {
   appName: string;
   version: string;
   sizeLabel?: string;
-  trackDownload: (type: DownloadCounterType) => Promise<{ ok: boolean; error?: string }>;
+  trackApkDownload: () => Promise<{ ok: boolean; displayedCount?: number }>;
   showToast: (toast: { title: string; description?: string; variant: ToastVariant }) => void;
 }
 
@@ -29,12 +28,12 @@ export async function triggerVerifiedApkDownload({
   appName,
   version,
   sizeLabel,
-  trackDownload,
+  trackApkDownload,
   showToast,
 }: TriggerApkDownloadOptions): Promise<boolean> {
   if (!url) return false;
 
-  // For same-origin APK assets, verify the file exists and is not an HTML fallback before counting
+  // Validate legitimate existing APK before recording download event
   if (url.startsWith('/')) {
     try {
       const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
@@ -57,10 +56,10 @@ export async function triggerVerifiedApkDownload({
     }
   }
 
-  // 1-3. Send tracking request -> atomic +1 increment in DB -> return updated count & update UI
-  await trackDownload('apk');
+  // Record download event on server -> atomic Firebase RTDB transaction -> return updated count
+  await trackApkDownload();
 
-  // 4. Start the actual browser download
+  // Initiate delivery of the original APK file
   startNativeBrowserDownload(url, filename);
 
   showToast({

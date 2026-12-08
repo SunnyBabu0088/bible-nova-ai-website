@@ -1,32 +1,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { initializeApp, getApps, cert, type App } from 'firebase-admin/app';
+import { getAppCheck } from 'firebase-admin/app-check';
+import { getDatabase, ServerValue, type Database } from 'firebase-admin/database';
 
-export type CounterType = 'apk' | 'pwa';
-export type CounterRecordId = 'android-apk' | 'pwa-install';
-
-interface CounterRecord {
-  id: CounterRecordId;
-  counter_type: CounterType;
-  baseline_count: number;
-  actual_downloads: number;
-  total_downloads: number;
-  created_at: string;
-  updated_at: string;
+export interface DownloadStatsNode {
+  baseline: number;
+  actualDownloads: number;
+  displayedCount: number;
+  lastUpdated: number | string;
 }
 
-interface CountersSnapshot {
-  backend: 'supabase' | 'upstash-redis' | 'local-file-dev';
-  apk: CounterRecord;
-  pwa: CounterRecord;
-}
-
-interface SupabaseStatsRow {
-  id: string;
-  baseline_count?: number;
-  actual_downloads?: number;
-  total_downloads: number;
-  created_at: string;
-  updated_at: string;
+interface DownloadEventRecord {
+  platform: 'android';
+  timestamp: number | object;
 }
 
 interface ApiRequest {
@@ -42,295 +29,182 @@ interface ApiResponse {
   end: (chunk?: string) => void;
 }
 
-const APK_BASELINE_COUNT = 6000;
-const APK_DISPLAY_MULTIPLIER = 2;
-const PWA_BASELINE_COUNT = 0;
+const APK_BASELINE = 6000;
+const APK_MULTIPLIER = 2;
 
 const RATE_WINDOW_MS = 60_000;
 const MAX_POSTS_PER_WINDOW = 30;
-const DEDUP_TTL_MS = 60_000;
-
 const ipPostTimestamps = new Map<string, number[]>();
-const recentRequests = new Map<string, { timestamp: number; payload: unknown }>();
-
-function computeDisplayedTotal(type: CounterType, actualDownloads: number): number {
-  const safeActual = Math.max(0, Math.floor(actualDownloads));
-  if (type === 'apk') {
-    return APK_BASELINE_COUNT + safeActual * APK_DISPLAY_MULTIPLIER;
-  }
-  return PWA_BASELINE_COUNT + safeActual;
-}
-
-function toRecordId(type: CounterType): CounterRecordId {
-  return type === 'apk' ? 'android-apk' : 'pwa-install';
-}
-
-function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnapshot {
-  const now = new Date().toISOString();
-  return {
-    backend,
-    apk: {
-      id: 'android-apk',
-      counter_type: 'apk',
-      baseline_count: APK_BASELINE_COUNT,
-      actual_downloads: 0,
-      total_downloads: APK_BASELINE_COUNT,
-      created_at: now,
-      updated_at: now,
-    },
-    pwa: {
-      id: 'pwa-install',
-      counter_type: 'pwa',
-      baseline_count: PWA_BASELINE_COUNT,
-      actual_downloads: 0,
-      total_downloads: PWA_BASELINE_COUNT,
-      created_at: now,
-      updated_at: now,
-    },
-  };
-}
 
 // ---------------------------------------------------------------------------
-// 1. Supabase PostgreSQL Backend (Primary Production Store)
+// 1. Firebase Admin SDK Initialization (Free Spark Plan Compatible)
 // ---------------------------------------------------------------------------
-function getSupabaseConfig() {
-  const url = (
-    process.env.SUPABASE_URL ??
-    process.env.VITE_SUPABASE_URL ??
-    process.env.NEXT_PUBLIC_SUPABASE_URL ??
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const serviceRoleKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ??
-    process.env.SUPABASE_SECRET_KEY ??
+let cachedAdminApp: App | null = null;
+
+function getFirebaseCredentials() {
+  const databaseURL = (
+    process.env.FIREBASE_DATABASE_URL ??
+    process.env.VITE_FIREBASE_DATABASE_URL ??
     ''
   ).trim();
-  if (!url || !serviceRoleKey) return null;
-  return { url, serviceRoleKey };
-}
 
-function mapSupabaseRow(row: SupabaseStatsRow, type: CounterType): CounterRecord {
-  const baseline = type === 'apk' ? APK_BASELINE_COUNT : PWA_BASELINE_COUNT;
-  const actual = Math.max(0, Number(row.actual_downloads ?? 0));
-  return {
-    id: toRecordId(type),
-    counter_type: type,
-    baseline_count: Number(row.baseline_count ?? baseline),
-    actual_downloads: actual,
-    total_downloads:
-      typeof row.actual_downloads === 'number'
-        ? computeDisplayedTotal(type, actual)
-        : Math.max(baseline, Number(row.total_downloads ?? baseline)),
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  };
-}
+  if (!databaseURL) return null;
 
-async function supabaseFetch(
-  cfg: { url: string; serviceRoleKey: string },
-  endpoint: string,
-  init: RequestInit = {}
-) {
-  const headers = new Headers(init.headers);
-  headers.set('apikey', cfg.serviceRoleKey);
-  if (cfg.serviceRoleKey.startsWith('eyJ')) {
-    headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
-  }
-  headers.set('Content-Type', 'application/json');
-
-  const response = await fetch(`${cfg.url}${endpoint}`, {
-    ...init,
-    headers,
-  });
-
-  if (!response.ok) {
-    const err = new Error(`supabase_${response.status}`) as Error & { code?: string };
-    err.code =
-      response.status === 404 && endpoint.includes('/rpc/')
-        ? 'supabase_rpc_404'
-        : `supabase_${response.status}`;
-    throw err;
-  }
-
-  return response.json();
-}
-
-async function readSupabaseCounters(cfg: {
-  url: string;
-  serviceRoleKey: string;
-}): Promise<CountersSnapshot> {
-  const rows = (await supabaseFetch(
-    cfg,
-    '/rest/v1/download_stats?select=id,baseline_count,actual_downloads,total_downloads,created_at,updated_at'
-  )) as SupabaseStatsRow[];
-
-  let apkRow = rows.find((r) => r.id === 'android-apk');
-  let pwaRow = rows.find((r) => r.id === 'pwa-install');
-
-  if (!apkRow || !pwaRow) {
-    const missing = [
-      !apkRow
-        ? {
-            id: 'android-apk',
-            baseline_count: APK_BASELINE_COUNT,
-            actual_downloads: 0,
-            total_downloads: APK_BASELINE_COUNT,
-          }
-        : null,
-      !pwaRow
-        ? {
-            id: 'pwa-install',
-            baseline_count: PWA_BASELINE_COUNT,
-            actual_downloads: 0,
-            total_downloads: PWA_BASELINE_COUNT,
-          }
-        : null,
-    ].filter(Boolean);
-
-    if (missing.length > 0) {
-      await supabaseFetch(cfg, '/rest/v1/download_stats?on_conflict=id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
-        body: JSON.stringify(missing),
-      });
-      const refreshed = (await supabaseFetch(
-        cfg,
-        '/rest/v1/download_stats?select=id,baseline_count,actual_downloads,total_downloads,created_at,updated_at'
-      )) as SupabaseStatsRow[];
-      apkRow = refreshed.find((r) => r.id === 'android-apk');
-      pwaRow = refreshed.find((r) => r.id === 'pwa-install');
+  const serviceAccountRaw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '').trim();
+  if (serviceAccountRaw) {
+    try {
+      const parsed = JSON.parse(serviceAccountRaw) as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.project_id && parsed.client_email && parsed.private_key) {
+        return {
+          databaseURL,
+          projectId: parsed.project_id,
+          clientEmail: parsed.client_email,
+          privateKey: parsed.private_key.replace(/\\n/g, '\n'),
+        };
+      }
+    } catch {
+      return null;
     }
   }
 
-  const defaults = makeDefaultSnapshot('supabase');
-  return {
-    backend: 'supabase',
-    apk: apkRow ? mapSupabaseRow(apkRow, 'apk') : defaults.apk,
-    pwa: pwaRow ? mapSupabaseRow(pwaRow, 'pwa') : defaults.pwa,
-  };
-}
-
-async function incrementSupabaseCounter(
-  cfg: { url: string; serviceRoleKey: string },
-  type: CounterType,
-  requestId: string
-): Promise<CountersSnapshot> {
-  const targetId = toRecordId(type);
-  const updatedRows = (await supabaseFetch(cfg, '/rest/v1/rpc/increment_download_stats', {
-    method: 'POST',
-    body: JSON.stringify({ target_id: targetId, p_request_id: requestId }),
-  })) as SupabaseStatsRow[];
-
-  const snapshot = await readSupabaseCounters(cfg);
-  const updated = updatedRows[0];
-  if (updated) {
-    if (updated.id === 'android-apk') snapshot.apk = mapSupabaseRow(updated, 'apk');
-    if (updated.id === 'pwa-install') snapshot.pwa = mapSupabaseRow(updated, 'pwa');
-  }
-  return snapshot;
-}
-
-// ---------------------------------------------------------------------------
-// 2. Upstash Redis / Vercel KV Backend (Optional Atomic Alternative)
-// ---------------------------------------------------------------------------
-function getRedisConfig() {
-  const url = (
-    process.env.UPSTASH_REDIS_REST_URL ??
-    process.env.KV_REST_API_URL ??
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const token = (
-    process.env.UPSTASH_REDIS_REST_TOKEN ??
-    process.env.KV_REST_API_TOKEN ??
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ??
+    process.env.VITE_FIREBASE_PROJECT_ID ??
     ''
   ).trim();
-  if (!url || !token) return null;
-  return { url, token };
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL ?? '').trim();
+  const privateKey = (process.env.FIREBASE_PRIVATE_KEY ?? '')
+    .trim()
+    .replace(/\\n/g, '\n');
+
+  if (!projectId || !clientEmail || !privateKey) return null;
+
+  return { databaseURL, projectId, clientEmail, privateKey };
 }
 
-async function redisCommand(
-  cfg: { url: string; token: string },
-  command: (string | number)[]
-): Promise<unknown> {
-  const response = await fetch(cfg.url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(command),
-  });
-  if (!response.ok) {
-    throw new Error(`Redis error (${response.status})`);
+function getFirebaseAdminDb(): { app: App; db: Database } | null {
+  const creds = getFirebaseCredentials();
+  if (!creds) return null;
+
+  if (!cachedAdminApp) {
+    const existing = getApps();
+    cachedAdminApp =
+      existing.length > 0
+        ? existing[0]
+        : initializeApp({
+            credential: cert({
+              projectId: creds.projectId,
+              clientEmail: creds.clientEmail,
+              privateKey: creds.privateKey,
+            }),
+            databaseURL: creds.databaseURL,
+          });
   }
-  const data = (await response.json()) as { result: unknown; error?: string };
-  if (data.error) throw new Error(data.error);
-  return data.result;
+
+  return { app: cachedAdminApp, db: getDatabase(cachedAdminApp) };
 }
 
-const REDIS_APK_ACTUAL_KEY = 'biblenova:download_stats:android-apk:actual';
-const REDIS_PWA_ACTUAL_KEY = 'biblenova:download_stats:pwa-install:actual';
-
-async function ensureRedisSeeded(cfg: { url: string; token: string }) {
-  await Promise.all([
-    redisCommand(cfg, ['SETNX', REDIS_APK_ACTUAL_KEY, 0]),
-    redisCommand(cfg, ['SETNX', REDIS_PWA_ACTUAL_KEY, 0]),
-  ]);
-}
-
-async function readRedisCounters(cfg: {
-  url: string;
-  token: string;
-}): Promise<CountersSnapshot> {
-  await ensureRedisSeeded(cfg);
-  const [apkRaw, pwaRaw] = await Promise.all([
-    redisCommand(cfg, ['GET', REDIS_APK_ACTUAL_KEY]),
-    redisCommand(cfg, ['GET', REDIS_PWA_ACTUAL_KEY]),
-  ]);
-  const apkActual = Math.max(0, Number(apkRaw ?? 0));
-  const pwaActual = Math.max(0, Number(pwaRaw ?? 0));
-  const now = new Date().toISOString();
+function normalizeStats(raw: Partial<DownloadStatsNode> | null | undefined): DownloadStatsNode {
+  const baseline =
+    typeof raw?.baseline === 'number' && raw.baseline >= APK_BASELINE
+      ? raw.baseline
+      : APK_BASELINE;
+  const actual =
+    typeof raw?.actualDownloads === 'number' && raw.actualDownloads >= 0
+      ? Math.floor(raw.actualDownloads)
+      : 0;
   return {
-    backend: 'upstash-redis',
-    apk: {
-      id: 'android-apk',
-      counter_type: 'apk',
-      baseline_count: APK_BASELINE_COUNT,
-      actual_downloads: apkActual,
-      total_downloads: computeDisplayedTotal('apk', apkActual),
-      created_at: now,
-      updated_at: now,
-    },
-    pwa: {
-      id: 'pwa-install',
-      counter_type: 'pwa',
-      baseline_count: PWA_BASELINE_COUNT,
-      actual_downloads: pwaActual,
-      total_downloads: computeDisplayedTotal('pwa', pwaActual),
-      created_at: now,
-      updated_at: now,
-    },
+    baseline,
+    actualDownloads: actual,
+    displayedCount: baseline + actual * APK_MULTIPLIER,
+    lastUpdated: raw?.lastUpdated ?? Date.now(),
   };
 }
 
-async function incrementRedisCounter(
-  cfg: { url: string; token: string },
-  type: CounterType
-): Promise<CountersSnapshot> {
-  await ensureRedisSeeded(cfg);
-  const key = type === 'apk' ? REDIS_APK_ACTUAL_KEY : REDIS_PWA_ACTUAL_KEY;
-  await redisCommand(cfg, ['INCR', key]);
-  return readRedisCounters(cfg);
+async function readFirebaseStats(db: Database): Promise<DownloadStatsNode> {
+  const statsRef = db.ref('downloadStats');
+  const snap = await statsRef.get();
+  if (snap.exists()) {
+    return normalizeStats(snap.val() as Partial<DownloadStatsNode>);
+  }
+
+  // Initialize baseline 6000 atomically once if node does not exist yet
+  const txResult = await statsRef.transaction((current) => {
+    if (current !== null) return current;
+    return {
+      baseline: APK_BASELINE,
+      actualDownloads: 0,
+      displayedCount: APK_BASELINE,
+      lastUpdated: ServerValue.TIMESTAMP,
+    };
+  });
+
+  return normalizeStats(txResult.snapshot.val() as Partial<DownloadStatsNode>);
+}
+
+async function recordFirebaseApkDownload(
+  db: Database,
+  requestId: string
+): Promise<{ stats: DownloadStatsNode; deduplicated: boolean }> {
+  // 1. Atomic duplicate-event guard on /downloadEvents/<requestId>
+  const eventRef = db.ref(`downloadEvents/${requestId}`);
+  const eventTx = await eventRef.transaction((current) => {
+    if (current !== null) {
+      // Abort transaction — this unique requestId was already recorded
+      return;
+    }
+    const record: DownloadEventRecord = {
+      platform: 'android',
+      timestamp: ServerValue.TIMESTAMP,
+    };
+    return record;
+  });
+
+  if (!eventTx.committed) {
+    const existingStats = await readFirebaseStats(db);
+    return { stats: existingStats, deduplicated: true };
+  }
+
+  // 2. Atomic increment on /downloadStats
+  const statsRef = db.ref('downloadStats');
+  const statsTx = await statsRef.transaction((current) => {
+    const prev = (current ?? {}) as Partial<DownloadStatsNode>;
+    const baseline =
+      typeof prev.baseline === 'number' && prev.baseline >= APK_BASELINE
+        ? prev.baseline
+        : APK_BASELINE;
+    const nextActual =
+      (typeof prev.actualDownloads === 'number' && prev.actualDownloads >= 0
+        ? Math.floor(prev.actualDownloads)
+        : 0) + 1;
+
+    return {
+      baseline,
+      actualDownloads: nextActual,
+      displayedCount: baseline + nextActual * APK_MULTIPLIER,
+      lastUpdated: ServerValue.TIMESTAMP,
+    };
+  });
+
+  return {
+    stats: normalizeStats(statsTx.snapshot.val() as Partial<DownloadStatsNode>),
+    deduplicated: false,
+  };
 }
 
 // ---------------------------------------------------------------------------
-// 3. Local File Persistent Store (Strictly Local Dev when no DB env is set)
+// 2. Local File Persistent Store (Strictly Local Dev when Firebase Admin env not set)
 // ---------------------------------------------------------------------------
-const LOCAL_STORE_PATH = path.resolve(process.cwd(), '.data/download-stats.json');
+interface LocalStoreFile {
+  downloadStats: DownloadStatsNode;
+  downloadEvents: Record<string, { platform: 'android'; timestamp: number }>;
+}
+
+const LOCAL_STORE_PATH = path.resolve(process.cwd(), '.data/firebase-download-stats.json');
 let localMutex: Promise<void> = Promise.resolve();
 
 function withLocalLock<T>(task: () => Promise<T>): Promise<T> {
@@ -342,98 +216,87 @@ function withLocalLock<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function readOrInitLocalFile(): Promise<CountersSnapshot> {
+async function readOrInitLocalStore(): Promise<LocalStoreFile> {
   try {
     const raw = await fs.readFile(LOCAL_STORE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as CountersSnapshot;
-    if (
-      parsed?.apk &&
-      typeof parsed.apk.actual_downloads === 'number' &&
-      parsed.apk.baseline_count === APK_BASELINE_COUNT &&
-      parsed?.pwa &&
-      typeof parsed.pwa.actual_downloads === 'number'
-    ) {
+    const parsed = JSON.parse(raw) as LocalStoreFile;
+    if (parsed?.downloadStats && typeof parsed.downloadStats.actualDownloads === 'number') {
       return {
-        ...parsed,
-        backend: 'local-file-dev',
-        apk: {
-          ...parsed.apk,
-          total_downloads: computeDisplayedTotal('apk', parsed.apk.actual_downloads),
-        },
-        pwa: {
-          ...parsed.pwa,
-          total_downloads: computeDisplayedTotal('pwa', parsed.pwa.actual_downloads),
-        },
+        downloadStats: normalizeStats(parsed.downloadStats),
+        downloadEvents: parsed.downloadEvents ?? {},
       };
     }
   } catch {
-    // Initialize file at baseline 6000 (actual 0) on first run
+    // Initialize local store at baseline 6000 on first run
   }
-  const initial = makeDefaultSnapshot('local-file-dev');
+
+  const initial: LocalStoreFile = {
+    downloadStats: {
+      baseline: APK_BASELINE,
+      actualDownloads: 0,
+      displayedCount: APK_BASELINE,
+      lastUpdated: Date.now(),
+    },
+    downloadEvents: {},
+  };
   await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
   await fs.writeFile(LOCAL_STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
   return initial;
 }
 
-async function readLocalCounters(): Promise<CountersSnapshot> {
-  return withLocalLock(() => readOrInitLocalFile());
+async function readLocalStats(): Promise<DownloadStatsNode> {
+  return withLocalLock(async () => (await readOrInitLocalStore()).downloadStats);
 }
 
-async function incrementLocalCounter(type: CounterType): Promise<CountersSnapshot> {
+async function recordLocalApkDownload(
+  requestId: string
+): Promise<{ stats: DownloadStatsNode; deduplicated: boolean }> {
   return withLocalLock(async () => {
-    const snapshot = await readOrInitLocalFile();
-    const target = type === 'apk' ? snapshot.apk : snapshot.pwa;
-    target.actual_downloads += 1;
-    target.total_downloads = computeDisplayedTotal(type, target.actual_downloads);
-    target.updated_at = new Date().toISOString();
+    const store = await readOrInitLocalStore();
+    if (store.downloadEvents[requestId]) {
+      return { stats: store.downloadStats, deduplicated: true };
+    }
 
-    const tempPath = `${LOCAL_STORE_PATH}.${Date.now()}.tmp`;
+    const now = Date.now();
+    store.downloadEvents[requestId] = { platform: 'android', timestamp: now };
+    const nextActual = store.downloadStats.actualDownloads + 1;
+    store.downloadStats = {
+      baseline: APK_BASELINE,
+      actualDownloads: nextActual,
+      displayedCount: APK_BASELINE + nextActual * APK_MULTIPLIER,
+      lastUpdated: now,
+    };
+
+    const tempPath = `${LOCAL_STORE_PATH}.${now}.tmp`;
     await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
-    await fs.writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
+    await fs.writeFile(tempPath, JSON.stringify(store, null, 2), 'utf8');
     await fs.rename(tempPath, LOCAL_STORE_PATH);
-    return snapshot;
+    return { stats: store.downloadStats, deduplicated: false };
   });
 }
 
-function isProductionWithoutDb(): boolean {
+function isProductionWithoutFirebase(): boolean {
   return Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
-}
-
-async function getCounters(): Promise<CountersSnapshot> {
-  const supabase = getSupabaseConfig();
-  if (supabase) return readSupabaseCounters(supabase);
-
-  const redis = getRedisConfig();
-  if (redis) return readRedisCounters(redis);
-
-  if (isProductionWithoutDb()) {
-    const err = new Error('missing_env') as Error & { code?: string };
-    err.code = 'missing_env';
-    throw err;
-  }
-
-  return readLocalCounters();
-}
-
-async function incrementCounter(type: CounterType, requestId: string): Promise<CountersSnapshot> {
-  const supabase = getSupabaseConfig();
-  if (supabase) return incrementSupabaseCounter(supabase, type, requestId);
-
-  const redis = getRedisConfig();
-  if (redis) return incrementRedisCounter(redis, type);
-
-  if (isProductionWithoutDb()) {
-    const err = new Error('missing_env') as Error & { code?: string };
-    err.code = 'missing_env';
-    throw err;
-  }
-
-  return incrementLocalCounter(type);
 }
 
 // ---------------------------------------------------------------------------
 // Request Helpers & Handler
 // ---------------------------------------------------------------------------
+function setCorsHeaders(res: ApiResponse) {
+  const allowedOrigin = (process.env.ALLOWED_CORS_ORIGIN ?? '*').trim() || '*';
+  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Firebase-AppCheck');
+}
+
+function sendJson(res: ApiResponse, statusCode: number, body: unknown) {
+  setCorsHeaders(res);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.end(JSON.stringify(body));
+}
+
 function getClientIp(req: ApiRequest): string {
   const forwarded = req.headers['x-forwarded-for'];
   const first = Array.isArray(forwarded) ? forwarded[0] : forwarded;
@@ -455,22 +318,6 @@ function isRateLimited(ip: string): boolean {
   return false;
 }
 
-function pruneRecentRequests() {
-  const now = Date.now();
-  for (const [key, entry] of recentRequests.entries()) {
-    if (now - entry.timestamp > DEDUP_TTL_MS) {
-      recentRequests.delete(key);
-    }
-  }
-}
-
-function sendJson(res: ApiResponse, statusCode: number, body: unknown) {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  res.end(JSON.stringify(body));
-}
-
 function parseBody(rawBody: unknown): { type?: unknown; requestId?: unknown } {
   if (!rawBody) return {};
   if (typeof rawBody === 'string') {
@@ -490,86 +337,132 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
     const method = (req.method ?? 'GET').toUpperCase();
 
+    if (method === 'OPTIONS') {
+      setCorsHeaders(res);
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    const admin = getFirebaseAdminDb();
+
     if (method === 'GET') {
       try {
-        const snapshot = await getCounters();
+        if (admin) {
+          const stats = await readFirebaseStats(admin.db);
+          return sendJson(res, 200, {
+            ok: true,
+            backend: 'firebase-rtdb',
+            stats,
+          });
+        }
+
+        if (isProductionWithoutFirebase()) {
+          return sendJson(res, 503, {
+            ok: false,
+            code: 'missing_firebase_env',
+            error: 'Firebase database configuration is not active yet.',
+          });
+        }
+
+        const stats = await readLocalStats();
         return sendJson(res, 200, {
           ok: true,
-          backend: snapshot.backend,
-          step: APK_DISPLAY_MULTIPLIER,
-          apk: snapshot.apk,
-          pwa: snapshot.pwa,
+          backend: 'local-file-dev',
+          stats,
         });
-      } catch (err) {
-        const code = (err as { code?: string } | undefined)?.code ?? 'db_error';
+      } catch {
         return sendJson(res, 503, {
           ok: false,
-          code,
-          error: 'Unable to retrieve download statistics right now.',
+          code: 'firebase_read_error',
+          error: 'Unable to retrieve live download statistics right now.',
         });
       }
     }
 
     if (method === 'POST') {
       const parsed = parseBody(req.body);
-      const type = parsed.type;
-      if (type !== 'apk' && type !== 'pwa') {
+      if (parsed.type !== 'apk') {
         return sendJson(res, 400, {
           ok: false,
-          error: 'Invalid download type.',
+          error: 'Only valid Android APK download requests are counted.',
         });
       }
 
-      const requestId =
-        typeof parsed.requestId === 'string' ? parsed.requestId.trim().slice(0, 80) : '';
-      if (!requestId || requestId.length < 8) {
+      const rawId = typeof parsed.requestId === 'string' ? parsed.requestId.trim() : '';
+      if (!/^[A-Za-z0-9_-]{8,80}$/.test(rawId)) {
         return sendJson(res, 400, {
           ok: false,
-          error: 'Invalid tracking request identifier.',
+          error: 'Invalid download tracking identifier.',
         });
-      }
-
-      pruneRecentRequests();
-      const dedupKey = `${type}:${requestId}`;
-      const existing = recentRequests.get(dedupKey);
-      if (existing) {
-        return sendJson(res, 200, existing.payload);
       }
 
       const clientIp = getClientIp(req);
       if (isRateLimited(clientIp)) {
         return sendJson(res, 429, {
           ok: false,
-          error: 'Too many requests. Please wait a moment.',
+          error: 'Too many download requests. Please wait a moment.',
         });
       }
 
+      // Optional Firebase App Check verification when explicitly enabled
+      if (admin && process.env.FIREBASE_ENFORCE_APP_CHECK === 'true') {
+        const appCheckToken = req.headers['x-firebase-appcheck'];
+        const tokenStr = Array.isArray(appCheckToken) ? appCheckToken[0] : appCheckToken;
+        if (!tokenStr) {
+          return sendJson(res, 401, {
+            ok: false,
+            code: 'app_check_required',
+            error: 'Missing App Check verification token.',
+          });
+        }
+        try {
+          await getAppCheck(admin.app).verifyToken(tokenStr);
+        } catch {
+          return sendJson(res, 401, {
+            ok: false,
+            code: 'app_check_invalid',
+            error: 'Invalid App Check verification token.',
+          });
+        }
+      }
+
       try {
-        const snapshot = await incrementCounter(type as CounterType, requestId);
-        const responsePayload = {
+        if (admin) {
+          const { stats, deduplicated } = await recordFirebaseApkDownload(admin.db, rawId);
+          return sendJson(res, 200, {
+            ok: true,
+            backend: 'firebase-rtdb',
+            deduplicated,
+            stats,
+          });
+        }
+
+        if (isProductionWithoutFirebase()) {
+          return sendJson(res, 503, {
+            ok: false,
+            code: 'missing_firebase_env',
+            error: 'Firebase database configuration is not active yet.',
+          });
+        }
+
+        const { stats, deduplicated } = await recordLocalApkDownload(rawId);
+        return sendJson(res, 200, {
           ok: true,
-          backend: snapshot.backend,
-          step: APK_DISPLAY_MULTIPLIER,
-          updatedType: type,
-          apk: snapshot.apk,
-          pwa: snapshot.pwa,
-        };
-        recentRequests.set(dedupKey, {
-          timestamp: Date.now(),
-          payload: responsePayload,
+          backend: 'local-file-dev',
+          deduplicated,
+          stats,
         });
-        return sendJson(res, 200, responsePayload);
-      } catch (err) {
-        const code = (err as { code?: string } | undefined)?.code ?? 'db_error';
+      } catch {
         return sendJson(res, 503, {
           ok: false,
-          code,
-          error: 'Unable to update download statistics right now.',
+          code: 'firebase_write_error',
+          error: 'Unable to record download event right now.',
         });
       }
     }
 
-    res.setHeader('Allow', 'GET, POST');
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
     return sendJson(res, 405, {
       ok: false,
       error: `Method ${method} not allowed.`,

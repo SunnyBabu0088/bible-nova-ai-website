@@ -20,7 +20,7 @@ export function ApkDownloadButton({
   const { showToast } = useToast();
   const [isStarting, setIsStarting] = useState(false);
   const apkMeta = useApkMetadata();
-  const { trackDownload } = useDownloadCounter();
+  const { trackApkDownload } = useDownloadCounter();
 
   const {
     ANDROID_APK_URL,
@@ -45,7 +45,7 @@ export function ApkDownloadButton({
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: displaySize,
-        trackDownload,
+        trackApkDownload,
         showToast,
       });
     } finally {

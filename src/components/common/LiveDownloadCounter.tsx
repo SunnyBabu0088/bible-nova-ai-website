@@ -57,8 +57,9 @@ function useAnimatedNumber(target: number | null, durationMs = 550): number | nu
 }
 
 export function LiveDownloadCounter() {
-  const { apkCount, isLoading, isAvailable, errorMessage, refreshCounts } = useDownloadCounter();
-  const animatedApkCount = useAnimatedNumber(apkCount);
+  const { displayedCount, isLoading, isAvailable, errorMessage, refreshCounts } =
+    useDownloadCounter();
+  const animatedCount = useAnimatedNumber(displayedCount);
   const [syncing, setSyncing] = useState(false);
 
   const handleManualSync = async () => {
@@ -103,21 +104,20 @@ export function LiveDownloadCounter() {
           </span>
         </div>
 
-        {/* Prominent Counter Value / Loading / Clear Error */}
         <div className="mt-4 min-h-[3.25rem] flex items-center justify-center">
           {isLoading ? (
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <RefreshCw className="h-4 w-4 animate-spin text-violet-300" />
               <span>Loading live downloads...</span>
             </div>
-          ) : isAvailable && animatedApkCount !== null ? (
+          ) : isAvailable && animatedCount !== null ? (
             <div className="font-display text-4xl font-extrabold tracking-tight gradient-text-gold sm:text-5xl tabular-nums">
-              {animatedApkCount.toLocaleString()}+
+              {animatedCount.toLocaleString()}+
             </div>
           ) : (
             <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-400/10 px-3.5 py-2 text-xs font-medium text-amber-100">
               <AlertCircle className="h-4 w-4 shrink-0 text-amber-300" />
-              <span>{errorMessage || 'Unable to load live count from database.'}</span>
+              <span>{errorMessage || 'Unable to load live download count right now.'}</span>
             </div>
           )}
         </div>

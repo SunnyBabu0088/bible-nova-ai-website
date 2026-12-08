@@ -6,46 +6,41 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { getPublicSupabaseClient } from '../lib/supabaseClient';
+import { onValue, ref } from 'firebase/database';
+import { siteConfig } from '../config/siteConfig';
+import { getFirebaseClient, getOptionalAppCheckToken } from '../lib/firebaseClient';
 
-export type DownloadCounterType = 'apk' | 'pwa';
-
-interface CounterRecordDto {
-  id: 'android-apk' | 'pwa-install';
-  counter_type: DownloadCounterType;
-  baseline_count?: number | string;
-  actual_downloads?: number | string;
-  total_downloads: number | string;
-  created_at: string;
-  updated_at: string;
+export interface DownloadStatsDto {
+  baseline: number;
+  actualDownloads: number;
+  displayedCount: number;
+  lastUpdated: number | string;
 }
 
-interface ApiCounterResponse {
+interface ApiStatsResponse {
   ok: boolean;
   code?: string;
   backend?: string;
-  apk?: CounterRecordDto;
-  pwa?: CounterRecordDto;
+  stats?: DownloadStatsDto;
   error?: string;
 }
 
 interface TrackResult {
   ok: boolean;
-  apkCount?: number;
-  pwaCount?: number;
+  displayedCount?: number;
 }
 
 interface DownloadCounterContextValue {
-  apkCount: number | null;
-  pwaCount: number | null;
+  displayedCount: number | null;
+  actualDownloads: number | null;
   isLoading: boolean;
   isAvailable: boolean;
   errorMessage: string | null;
   refreshCounts: () => Promise<void>;
-  trackDownload: (type: DownloadCounterType) => Promise<TrackResult>;
+  trackApkDownload: () => Promise<TrackResult>;
 }
 
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = 8000;
 
 const DownloadCounterContext = createContext<DownloadCounterContextValue | null>(null);
 
@@ -53,7 +48,7 @@ function createRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
-  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+  return `req_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 }
 
 function toFiniteNumber(value: unknown): number | null {
@@ -62,62 +57,52 @@ function toFiniteNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function computeSafeDisplayedCount(raw: Partial<DownloadStatsDto> | null | undefined): number | null {
+  if (!raw) return null;
+  const direct = toFiniteNumber(raw.displayedCount);
+  if (direct !== null && direct >= 6000) return direct;
+
+  const actual = toFiniteNumber(raw.actualDownloads);
+  const baseline = toFiniteNumber(raw.baseline) ?? 6000;
+  if (actual !== null && actual >= 0) {
+    return baseline + actual * 2;
+  }
+  return null;
+}
+
 function formatSafeErrorMessage(code?: string): string {
   switch (code) {
-    case 'missing_env':
-      return 'Database credentials are not configured in the server environment yet.';
-    case 'supabase_404':
-    case 'supabase_rpc_404':
-      return 'Download stats table or RPC is missing in Supabase.';
-    case 'supabase_401':
-    case 'supabase_403':
-      return 'Database authorization failed. Verify Supabase credentials.';
+    case 'missing_firebase_env':
+      return 'Firebase configuration is pending on the download server.';
+    case 'firebase_read_error':
+    case 'firebase_write_error':
+      return 'Unable to reach Firebase Realtime Database.';
+    case 'app_check_required':
+    case 'app_check_invalid':
+      return 'App Check verification failed.';
     default:
-      return 'Unable to load live count from database.';
+      return 'Unable to load live download count right now.';
   }
 }
 
 export function DownloadCounterProvider({ children }: { children: React.ReactNode }) {
-  const [apkCount, setApkCount] = useState<number | null>(null);
-  const [pwaCount, setPwaCount] = useState<number | null>(null);
+  const [displayedCount, setDisplayedCount] = useState<number | null>(null);
+  const [actualDownloads, setActualDownloads] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const inFlightTrackRef = useRef<Record<DownloadCounterType, boolean>>({
-    apk: false,
-    pwa: false,
-  });
-  const realtimeSubscribedRef = useRef(false);
+  const inFlightTrackRef = useRef(false);
+  const listenerAttachedRef = useRef(false);
 
-  const applySnapshot = useCallback((data: ApiCounterResponse) => {
-    const apkVal = toFiniteNumber(data.apk?.total_downloads);
-    const pwaVal = toFiniteNumber(data.pwa?.total_downloads);
-    if (apkVal !== null) setApkCount(apkVal);
-    if (pwaVal !== null) setPwaCount(pwaVal);
-    setIsAvailable(apkVal !== null);
-    setErrorMessage(null);
-  }, []);
+  const endpointUrl = `${siteConfig.downloads.COUNTER_API_BASE_URL}/api/downloads`;
 
-  const readPublicSupabaseFallback = useCallback(async (): Promise<boolean> => {
-    const supabase = getPublicSupabaseClient();
-    if (!supabase) return false;
-
-    const { data, error } = await supabase
-      .from('download_stats')
-      .select('id,total_downloads');
-
-    if (error || !data) return false;
-
-    const apkRow = data.find((r) => r.id === 'android-apk');
-    const pwaRow = data.find((r) => r.id === 'pwa-install');
-
-    const apkVal = toFiniteNumber(apkRow?.total_downloads);
-    const pwaVal = toFiniteNumber(pwaRow?.total_downloads);
-
-    if (apkVal !== null) setApkCount(apkVal);
-    if (pwaVal !== null) setPwaCount(pwaVal);
-    if (apkVal !== null) {
+  const applyStats = useCallback((stats: Partial<DownloadStatsDto> | null | undefined) => {
+    const computed = computeSafeDisplayedCount(stats);
+    const actual = toFiniteNumber(stats?.actualDownloads);
+    if (computed !== null) {
+      setDisplayedCount(computed);
+      if (actual !== null) setActualDownloads(actual);
       setIsAvailable(true);
       setErrorMessage(null);
       return true;
@@ -127,42 +112,83 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
 
   const refreshCounts = useCallback(async () => {
     try {
-      const response = await fetch('/api/downloads', {
+      const response = await fetch(endpointUrl, {
         method: 'GET',
         cache: 'no-store',
         headers: { Accept: 'application/json' },
       });
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      let apiData: ApiCounterResponse | null = null;
+      let data: ApiStatsResponse | null = null;
       if (contentType.includes('application/json')) {
-        apiData = (await response.json()) as ApiCounterResponse;
+        data = (await response.json()) as ApiStatsResponse;
       }
 
-      if (response.ok && apiData?.ok) {
-        applySnapshot(apiData);
+      if (response.ok && data?.ok && applyStats(data.stats)) {
         return;
       }
 
-      const fallbackOk = await readPublicSupabaseFallback();
-      if (!fallbackOk) {
-        setIsAvailable(false);
-        setErrorMessage(formatSafeErrorMessage(apiData?.code));
-      }
+      // If Firebase Realtime listener already provided valid data, keep showing it
+      setIsAvailable((prev) => {
+        if (!prev) {
+          setErrorMessage(formatSafeErrorMessage(data?.code));
+        }
+        return prev;
+      });
     } catch {
-      const fallbackOk = await readPublicSupabaseFallback().catch(() => false);
-      if (!fallbackOk) {
-        setIsAvailable(false);
-        setErrorMessage('Unable to reach live download counter.');
-      }
+      setIsAvailable((prev) => {
+        if (!prev) {
+          setErrorMessage('Unable to load live download count right now.');
+        }
+        return prev;
+      });
     } finally {
       setIsLoading(false);
     }
-  }, [applySnapshot, readPublicSupabaseFallback]);
+  }, [applyStats, endpointUrl]);
 
-  // Initial load + visibility-aware polling backup
+  // 1. Primary Firebase Realtime Database listener on /downloadStats (updates all tabs automatically)
+  useEffect(() => {
+    const client = getFirebaseClient();
+    if (!client || listenerAttachedRef.current) return;
+
+    listenerAttachedRef.current = true;
+    const statsRef = ref(client.db, 'downloadStats');
+
+    const unsubscribe = onValue(
+      statsRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const val = snapshot.val() as Partial<DownloadStatsDto>;
+          if (applyStats(val)) {
+            setIsLoading(false);
+          }
+        }
+      },
+      () => {
+        setIsLoading(false);
+        setIsAvailable((prev) => {
+          if (!prev) setErrorMessage('Unable to connect to Firebase Realtime Database.');
+          return prev;
+        });
+      }
+    );
+
+    return () => {
+      listenerAttachedRef.current = false;
+      unsubscribe();
+    };
+  }, [applyStats]);
+
+  // 2. Initial server fetch (seeds /downloadStats once at 6000 if empty) + polling fallback if RTDB client SDK is unconfigured
   useEffect(() => {
     void refreshCounts();
+
+    const client = getFirebaseClient();
+    if (client) {
+      // Realtime WebSocket listener handles live updates automatically
+      return;
+    }
 
     const pollId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -186,94 +212,63 @@ export function DownloadCounterProvider({ children }: { children: React.ReactNod
     };
   }, [refreshCounts]);
 
-  // Deduplicated Supabase Realtime subscription when public Realtime keys are configured
-  useEffect(() => {
-    const supabase = getPublicSupabaseClient();
-    if (!supabase || realtimeSubscribedRef.current) return;
+  // 3. Secure server-side APK download event recording
+  const trackApkDownload = useCallback(async (): Promise<TrackResult> => {
+    if (inFlightTrackRef.current) {
+      return { ok: false };
+    }
 
-    realtimeSubscribedRef.current = true;
-    const channel = supabase
-      .channel('download-stats-realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'download_stats' },
-        (payload) => {
-          const row = payload.new as { id?: string; total_downloads?: unknown } | undefined;
-          const numericTotal = toFiniteNumber(row?.total_downloads);
-          if (!row || numericTotal === null) return;
+    inFlightTrackRef.current = true;
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      const appCheckToken = await getOptionalAppCheckToken();
+      if (appCheckToken) {
+        headers['X-Firebase-AppCheck'] = appCheckToken;
+      }
 
-          if (row.id === 'android-apk') {
-            setApkCount(numericTotal);
-            setIsAvailable(true);
-            setErrorMessage(null);
-          } else if (row.id === 'pwa-install') {
-            setPwaCount(numericTotal);
-          }
-        }
-      )
-      .subscribe();
+      const response = await fetch(endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          type: 'apk',
+          requestId: createRequestId(),
+        }),
+      });
 
-    return () => {
-      realtimeSubscribedRef.current = false;
-      void supabase.removeChannel(channel);
-    };
-  }, []);
-
-  const trackDownload = useCallback(
-    async (type: DownloadCounterType): Promise<TrackResult> => {
-      if (inFlightTrackRef.current[type]) {
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!response.ok || !contentType.includes('application/json')) {
         return { ok: false };
       }
 
-      inFlightTrackRef.current[type] = true;
-      try {
-        const response = await fetch('/api/downloads', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            type,
-            requestId: createRequestId(),
-          }),
-        });
-
-        const contentType = (response.headers.get('content-type') || '').toLowerCase();
-        if (!response.ok || !contentType.includes('application/json')) {
-          return { ok: false };
-        }
-
-        const data = (await response.json()) as ApiCounterResponse;
-        if (!data.ok) {
-          return { ok: false };
-        }
-
-        applySnapshot(data);
-        return {
-          ok: true,
-          apkCount: toFiniteNumber(data.apk?.total_downloads) ?? undefined,
-          pwaCount: toFiniteNumber(data.pwa?.total_downloads) ?? undefined,
-        };
-      } catch {
+      const data = (await response.json()) as ApiStatsResponse;
+      if (!data.ok || !applyStats(data.stats)) {
         return { ok: false };
-      } finally {
-        inFlightTrackRef.current[type] = false;
       }
-    },
-    [applySnapshot]
-  );
+
+      return {
+        ok: true,
+        displayedCount: computeSafeDisplayedCount(data.stats) ?? undefined,
+      };
+    } catch {
+      return { ok: false };
+    } finally {
+      inFlightTrackRef.current = false;
+    }
+  }, [applyStats, endpointUrl]);
 
   return (
     <DownloadCounterContext.Provider
       value={{
-        apkCount,
-        pwaCount,
+        displayedCount,
+        actualDownloads,
         isLoading,
         isAvailable,
         errorMessage,
         refreshCounts,
-        trackDownload,
+        trackApkDownload,
       }}
     >
       {children}

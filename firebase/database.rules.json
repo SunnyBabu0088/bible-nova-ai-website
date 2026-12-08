@@ -1,0 +1,14 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "downloadStats": {
+      ".read": true,
+      ".write": false
+    },
+    "downloadEvents": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

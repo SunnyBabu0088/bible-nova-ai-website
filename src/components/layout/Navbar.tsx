@@ -49,7 +49,7 @@ export function Navbar() {
   const location = useLocation();
   const { showToast } = useToast();
   const apkMeta = useApkMetadata();
-  const { trackDownload } = useDownloadCounter();
+  const { trackApkDownload } = useDownloadCounter();
 
   const {
     ANDROID_APK_URL,
@@ -92,7 +92,7 @@ export function Navbar() {
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: apkMeta.formattedSize || ANDROID_APK_SIZE,
-        trackDownload,
+        trackApkDownload,
         showToast,
       });
     } finally {

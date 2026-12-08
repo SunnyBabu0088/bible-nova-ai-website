@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -20,7 +20,6 @@ import { LiveDownloadCounter } from '../components/common/LiveDownloadCounter';
 import { AdUnit } from '../components/ads/AdUnit';
 import { siteConfig } from '../config/siteConfig';
 import { useApkMetadata } from '../hooks/useApkMetadata';
-import { useDownloadCounter } from '../hooks/useDownloadCounter';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { useToast } from '../hooks/useToast';
 
@@ -31,8 +30,6 @@ interface DownloadPageProps {
 export function DownloadPage({ onOpenPlayStorePopup }: DownloadPageProps) {
   const { showToast } = useToast();
   const apkMeta = useApkMetadata();
-  const { trackDownload } = useDownloadCounter();
-  const pwaTrackedRef = useRef(false);
   const {
     canNativeInstall,
     isInstalled,
@@ -75,10 +72,6 @@ export function DownloadPage({ onOpenPlayStorePopup }: DownloadPageProps) {
     if (canNativeInstall) {
       const outcome = await promptInstall();
       if (outcome === 'accepted') {
-        if (!pwaTrackedRef.current) {
-          pwaTrackedRef.current = true;
-          void trackDownload('pwa');
-        }
         showToast({
           variant: 'success',
           title: 'Installation started',
