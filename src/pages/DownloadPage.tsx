@@ -16,6 +16,7 @@ import {
 import { PageMeta } from '../components/common/PageMeta';
 import { AmbientParticles } from '../components/common/AmbientParticles';
 import { ApkDownloadButton } from '../components/common/ApkDownloadButton';
+import { LiveDownloadCounter } from '../components/common/LiveDownloadCounter';
 import { AdUnit } from '../components/ads/AdUnit';
 import { siteConfig } from '../config/siteConfig';
 import { useApkMetadata } from '../hooks/useApkMetadata';
@@ -122,6 +123,7 @@ export function DownloadPage({ onOpenPlayStorePopup }: DownloadPageProps) {
           <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
             Bible Nova AI: Your personal Bible study companion.
           </p>
+          <LiveDownloadCounter />
         </div>
       </section>
 

@@ -1,9 +1,7 @@
 import {
+  APK_DISPLAY_MULTIPLIER,
   getCounters,
   incrementCounter,
-  INCREMENT_STEP,
-  updateSupabaseProfileVisibility,
-  verifySupabaseUserFromToken,
   type CounterType,
 } from './_lib/counterStore';
 
@@ -36,14 +34,6 @@ function getClientIp(req: ApiRequest): string {
   return req.socket?.remoteAddress ?? 'unknown';
 }
 
-function extractBearerToken(req: ApiRequest): string | undefined {
-  const authHeader = req.headers.authorization ?? req.headers.Authorization;
-  const raw = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (!raw || typeof raw !== 'string') return undefined;
-  const match = raw.match(/^Bearer\s+(.+)$/i);
-  return match?.[1]?.trim();
-}
-
 function isRateLimited(ip: string): boolean {
   const now = Date.now();
   const timestamps = (ipPostTimestamps.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
@@ -72,17 +62,17 @@ function sendJson(res: ApiResponse, statusCode: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-function parseBody(rawBody: unknown): Record<string, unknown> {
+function parseBody(rawBody: unknown): { type?: unknown; requestId?: unknown } {
   if (!rawBody) return {};
   if (typeof rawBody === 'string') {
     try {
-      return JSON.parse(rawBody) as Record<string, unknown>;
+      return JSON.parse(rawBody) as { type?: unknown; requestId?: unknown };
     } catch {
       return {};
     }
   }
   if (typeof rawBody === 'object') {
-    return rawBody as Record<string, unknown>;
+    return rawBody as { type?: unknown; requestId?: unknown };
   }
   return {};
 }
@@ -96,10 +86,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return sendJson(res, 200, {
         ok: true,
         backend: snapshot.backend,
-        step: INCREMENT_STEP,
+        step: APK_DISPLAY_MULTIPLIER,
         apk: snapshot.apk,
         pwa: snapshot.pwa,
-        latestDownloader: snapshot.latestDownloader,
       });
     } catch {
       return sendJson(res, 503, {
@@ -144,17 +133,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     try {
-      const token = extractBearerToken(req);
-      const verifiedIdentity = await verifySupabaseUserFromToken(token);
-      const snapshot = await incrementCounter(type as CounterType, requestId, verifiedIdentity);
+      const snapshot = await incrementCounter(type as CounterType);
       const responsePayload = {
         ok: true,
         backend: snapshot.backend,
-        step: INCREMENT_STEP,
+        step: APK_DISPLAY_MULTIPLIER,
         updatedType: type,
         apk: snapshot.apk,
         pwa: snapshot.pwa,
-        latestDownloader: snapshot.latestDownloader,
       };
       recentRequests.set(dedupKey, {
         timestamp: Date.now(),
@@ -169,48 +155,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
   }
 
-  if (method === 'PATCH') {
-    const token = extractBearerToken(req);
-    if (!token) {
-      return sendJson(res, 401, {
-        ok: false,
-        error: 'Authentication required to update profile visibility.',
-      });
-    }
-
-    const parsed = parseBody(req.body);
-    if (typeof parsed.showPublic !== 'boolean') {
-      return sendJson(res, 400, {
-        ok: false,
-        error: 'Missing boolean showPublic preference.',
-      });
-    }
-
-    const displayName =
-      typeof parsed.displayName === 'string' ? parsed.displayName.trim().slice(0, 60) : undefined;
-
-    try {
-      const result = await updateSupabaseProfileVisibility(token, parsed.showPublic, displayName);
-      if (!result.ok) {
-        return sendJson(res, 401, {
-          ok: false,
-          error: 'Could not verify user session.',
-        });
-      }
-      return sendJson(res, 200, {
-        ok: true,
-        profile: result.profile,
-        latestDownloader: result.latestDownloader,
-      });
-    } catch {
-      return sendJson(res, 503, {
-        ok: false,
-        error: 'Unable to update visibility preference right now.',
-      });
-    }
-  }
-
-  res.setHeader('Allow', 'GET, POST, PATCH');
+  res.setHeader('Allow', 'GET, POST');
   return sendJson(res, 405, {
     ok: false,
     error: `Method ${method} not allowed.`,
