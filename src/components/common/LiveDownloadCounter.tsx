@@ -64,7 +64,7 @@ export function LiveDownloadCounter() {
   return (
     <div
       aria-live="polite"
-      className="glass-panel relative mx-auto mt-8 max-w-md overflow-hidden rounded-3xl p-6 text-center shadow-[0_20px_50px_rgba(3,6,20,0.65)] ring-1 ring-amber-300/20"
+      className="glass-panel relative flex h-full flex-col justify-between overflow-hidden rounded-3xl p-6 text-center shadow-[0_20px_50px_rgba(3,6,20,0.65)] ring-1 ring-amber-300/20"
     >
       {/* Subtle radiant highlight */}
       <div
@@ -104,20 +104,20 @@ export function LiveDownloadCounter() {
         <p className="mt-2 text-sm font-medium text-slate-200">
           Your Personal Bible Study Companion.
         </p>
+      </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-400">
-          <span>
-            {isAvailable
-              ? 'Real-time initiated downloads'
-              : 'Live stats temporarily unavailable'}
+      <div className="relative mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3 text-[11px] text-slate-400">
+        <span>
+          {isAvailable
+            ? 'Real-time initiated APK downloads'
+            : 'Live stats temporarily unavailable'}
+        </span>
+        {isAvailable && animatedPwaCount !== null && animatedPwaCount > 0 && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/25 bg-sky-500/10 px-2.5 py-0.5 text-sky-200">
+            <Smartphone className="h-3 w-3" />
+            <span>PWA Installs: {animatedPwaCount.toLocaleString()}</span>
           </span>
-          {isAvailable && animatedPwaCount !== null && animatedPwaCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/25 bg-sky-500/10 px-2.5 py-0.5 text-sky-200">
-              <Smartphone className="h-3 w-3" />
-              <span>PWA Installs: {animatedPwaCount.toLocaleString()}</span>
-            </span>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );
