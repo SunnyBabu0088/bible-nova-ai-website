@@ -77,10 +77,19 @@ function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnap
 // 1. Supabase PostgreSQL Backend (Primary Production Store)
 // ---------------------------------------------------------------------------
 function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? '')
+  const url = (
+    process.env.SUPABASE_URL ??
+    process.env.VITE_SUPABASE_URL ??
+    process.env.NEXT_PUBLIC_SUPABASE_URL ??
+    ''
+  )
     .trim()
     .replace(/\/+$/, '');
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  const serviceRoleKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ??
+    process.env.SUPABASE_SECRET_KEY ??
+    ''
+  ).trim();
   if (!url || !serviceRoleKey) return null;
   return { url, serviceRoleKey };
 }
@@ -102,7 +111,10 @@ async function supabaseFetch(
 ) {
   const headers = new Headers(init.headers);
   headers.set('apikey', cfg.serviceRoleKey);
-  headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
+  // Legacy JWT service_role keys use Bearer auth; modern sb_secret_* keys use apikey only.
+  if (cfg.serviceRoleKey.startsWith('eyJ')) {
+    headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
+  }
   headers.set('Content-Type', 'application/json');
 
   const response = await fetch(`${cfg.url}${endpoint}`, {
@@ -111,7 +123,12 @@ async function supabaseFetch(
   });
 
   if (!response.ok) {
-    throw new Error(`Supabase request failed (${response.status})`);
+    const err = new Error(`supabase_${response.status}`) as Error & { code?: string };
+    err.code =
+      response.status === 404 && endpoint.includes('/rpc/')
+        ? 'supabase_rpc_404'
+        : `supabase_${response.status}`;
+    throw err;
   }
 
   return response.json();
@@ -334,7 +351,9 @@ async function getCounters(): Promise<CountersSnapshot> {
   if (redis) return readRedisCounters(redis);
 
   if (isProductionWithoutDb()) {
-    throw new Error('Database connection unavailable.');
+    const err = new Error('missing_env') as Error & { code?: string };
+    err.code = 'missing_env';
+    throw err;
   }
 
   return readLocalCounters();
@@ -348,7 +367,9 @@ async function incrementCounter(type: CounterType): Promise<CountersSnapshot> {
   if (redis) return incrementRedisCounter(redis, type);
 
   if (isProductionWithoutDb()) {
-    throw new Error('Database connection unavailable.');
+    const err = new Error('missing_env') as Error & { code?: string };
+    err.code = 'missing_env';
+    throw err;
   }
 
   return incrementLocalCounter(type);
@@ -423,9 +444,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           apk: snapshot.apk,
           pwa: snapshot.pwa,
         });
-      } catch {
+      } catch (err) {
+        const code = (err as { code?: string } | undefined)?.code ?? 'db_error';
         return sendJson(res, 503, {
           ok: false,
+          code,
           error: 'Unable to retrieve download statistics right now.',
         });
       }
@@ -480,9 +503,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           payload: responsePayload,
         });
         return sendJson(res, 200, responsePayload);
-      } catch {
+      } catch (err) {
+        const code = (err as { code?: string } | undefined)?.code ?? 'db_error';
         return sendJson(res, 503, {
           ok: false,
+          code,
           error: 'Unable to update download statistics right now.',
         });
       }
