@@ -1,9 +1,29 @@
-import {
-  APK_DISPLAY_MULTIPLIER,
-  getCounters,
-  incrementCounter,
-  type CounterType,
-} from './_lib/counterStore';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+export type CounterType = 'apk' | 'pwa';
+export type CounterRecordId = 'android-apk' | 'pwa-install';
+
+interface CounterRecord {
+  id: CounterRecordId;
+  counter_type: CounterType;
+  total_downloads: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CountersSnapshot {
+  backend: 'supabase' | 'upstash-redis' | 'local-file-dev';
+  apk: CounterRecord;
+  pwa: CounterRecord;
+}
+
+interface SupabaseStatsRow {
+  id: string;
+  total_downloads: number;
+  created_at: string;
+  updated_at: string;
+}
 
 interface ApiRequest {
   method?: string;
@@ -18,6 +38,9 @@ interface ApiResponse {
   end: (chunk?: string) => void;
 }
 
+const INCREMENT_STEP = 1;
+const INITIAL_DOWNLOADS = 0;
+
 const RATE_WINDOW_MS = 60_000;
 const MAX_POSTS_PER_WINDOW = 30;
 const DEDUP_TTL_MS = 60_000;
@@ -25,6 +48,315 @@ const DEDUP_TTL_MS = 60_000;
 const ipPostTimestamps = new Map<string, number[]>();
 const recentRequests = new Map<string, { timestamp: number; payload: unknown }>();
 
+function toRecordId(type: CounterType): CounterRecordId {
+  return type === 'apk' ? 'android-apk' : 'pwa-install';
+}
+
+function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnapshot {
+  const now = new Date().toISOString();
+  return {
+    backend,
+    apk: {
+      id: 'android-apk',
+      counter_type: 'apk',
+      total_downloads: INITIAL_DOWNLOADS,
+      created_at: now,
+      updated_at: now,
+    },
+    pwa: {
+      id: 'pwa-install',
+      counter_type: 'pwa',
+      total_downloads: INITIAL_DOWNLOADS,
+      created_at: now,
+      updated_at: now,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Supabase PostgreSQL Backend (Primary Production Store)
+// ---------------------------------------------------------------------------
+function getSupabaseConfig() {
+  const url = (process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? '')
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!url || !serviceRoleKey) return null;
+  return { url, serviceRoleKey };
+}
+
+function mapSupabaseRow(row: SupabaseStatsRow, type: CounterType): CounterRecord {
+  return {
+    id: toRecordId(type),
+    counter_type: type,
+    total_downloads: Math.max(0, Number(row.total_downloads ?? 0)),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+async function supabaseFetch(
+  cfg: { url: string; serviceRoleKey: string },
+  endpoint: string,
+  init: RequestInit = {}
+) {
+  const headers = new Headers(init.headers);
+  headers.set('apikey', cfg.serviceRoleKey);
+  headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
+  headers.set('Content-Type', 'application/json');
+
+  const response = await fetch(`${cfg.url}${endpoint}`, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Supabase request failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+async function readSupabaseCounters(cfg: {
+  url: string;
+  serviceRoleKey: string;
+}): Promise<CountersSnapshot> {
+  const rows = (await supabaseFetch(
+    cfg,
+    '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+  )) as SupabaseStatsRow[];
+
+  let apkRow = rows.find((r) => r.id === 'android-apk');
+  let pwaRow = rows.find((r) => r.id === 'pwa-install');
+
+  if (!apkRow || !pwaRow) {
+    const missing = [
+      !apkRow ? { id: 'android-apk', total_downloads: INITIAL_DOWNLOADS } : null,
+      !pwaRow ? { id: 'pwa-install', total_downloads: INITIAL_DOWNLOADS } : null,
+    ].filter(Boolean);
+
+    if (missing.length > 0) {
+      await supabaseFetch(cfg, '/rest/v1/download_stats?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+        body: JSON.stringify(missing),
+      });
+      const refreshed = (await supabaseFetch(
+        cfg,
+        '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+      )) as SupabaseStatsRow[];
+      apkRow = refreshed.find((r) => r.id === 'android-apk');
+      pwaRow = refreshed.find((r) => r.id === 'pwa-install');
+    }
+  }
+
+  const defaults = makeDefaultSnapshot('supabase');
+  return {
+    backend: 'supabase',
+    apk: apkRow ? mapSupabaseRow(apkRow, 'apk') : defaults.apk,
+    pwa: pwaRow ? mapSupabaseRow(pwaRow, 'pwa') : defaults.pwa,
+  };
+}
+
+async function incrementSupabaseCounter(
+  cfg: { url: string; serviceRoleKey: string },
+  type: CounterType
+): Promise<CountersSnapshot> {
+  const targetId = toRecordId(type);
+  const updatedRows = (await supabaseFetch(cfg, '/rest/v1/rpc/increment_download_stats', {
+    method: 'POST',
+    body: JSON.stringify({ target_id: targetId }),
+  })) as SupabaseStatsRow[];
+
+  const snapshot = await readSupabaseCounters(cfg);
+  const updated = updatedRows[0];
+  if (updated) {
+    if (updated.id === 'android-apk') snapshot.apk = mapSupabaseRow(updated, 'apk');
+    if (updated.id === 'pwa-install') snapshot.pwa = mapSupabaseRow(updated, 'pwa');
+  }
+  return snapshot;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Upstash Redis / Vercel KV Backend (Optional Atomic Alternative)
+// ---------------------------------------------------------------------------
+function getRedisConfig() {
+  const url = (
+    process.env.UPSTASH_REDIS_REST_URL ??
+    process.env.KV_REST_API_URL ??
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const token = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ??
+    process.env.KV_REST_API_TOKEN ??
+    ''
+  ).trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+async function redisCommand(
+  cfg: { url: string; token: string },
+  command: (string | number)[]
+): Promise<unknown> {
+  const response = await fetch(cfg.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(command),
+  });
+  if (!response.ok) {
+    throw new Error(`Redis error (${response.status})`);
+  }
+  const data = (await response.json()) as { result: unknown; error?: string };
+  if (data.error) throw new Error(data.error);
+  return data.result;
+}
+
+const REDIS_APK_KEY = 'biblenova:download_stats:android-apk:actual';
+const REDIS_PWA_KEY = 'biblenova:download_stats:pwa-install:actual';
+
+async function ensureRedisSeeded(cfg: { url: string; token: string }) {
+  await Promise.all([
+    redisCommand(cfg, ['SETNX', REDIS_APK_KEY, INITIAL_DOWNLOADS]),
+    redisCommand(cfg, ['SETNX', REDIS_PWA_KEY, INITIAL_DOWNLOADS]),
+  ]);
+}
+
+async function readRedisCounters(cfg: {
+  url: string;
+  token: string;
+}): Promise<CountersSnapshot> {
+  await ensureRedisSeeded(cfg);
+  const [apkRaw, pwaRaw] = await Promise.all([
+    redisCommand(cfg, ['GET', REDIS_APK_KEY]),
+    redisCommand(cfg, ['GET', REDIS_PWA_KEY]),
+  ]);
+  const now = new Date().toISOString();
+  return {
+    backend: 'upstash-redis',
+    apk: {
+      id: 'android-apk',
+      counter_type: 'apk',
+      total_downloads: Math.max(0, Number(apkRaw ?? INITIAL_DOWNLOADS)),
+      created_at: now,
+      updated_at: now,
+    },
+    pwa: {
+      id: 'pwa-install',
+      counter_type: 'pwa',
+      total_downloads: Math.max(0, Number(pwaRaw ?? INITIAL_DOWNLOADS)),
+      created_at: now,
+      updated_at: now,
+    },
+  };
+}
+
+async function incrementRedisCounter(
+  cfg: { url: string; token: string },
+  type: CounterType
+): Promise<CountersSnapshot> {
+  await ensureRedisSeeded(cfg);
+  const key = type === 'apk' ? REDIS_APK_KEY : REDIS_PWA_KEY;
+  await redisCommand(cfg, ['INCRBY', key, INCREMENT_STEP]);
+  return readRedisCounters(cfg);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Local File Persistent Store (Strictly Local Dev when no DB env is set)
+// ---------------------------------------------------------------------------
+const LOCAL_STORE_PATH = path.resolve(process.cwd(), '.data/download-stats.json');
+let localMutex: Promise<void> = Promise.resolve();
+
+function withLocalLock<T>(task: () => Promise<T>): Promise<T> {
+  const next = localMutex.then(task, task);
+  localMutex = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+async function readOrInitLocalFile(): Promise<CountersSnapshot> {
+  try {
+    const raw = await fs.readFile(LOCAL_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as CountersSnapshot;
+    if (
+      parsed?.apk &&
+      typeof parsed.apk.total_downloads === 'number' &&
+      !('baseline_count' in parsed.apk) &&
+      parsed?.pwa &&
+      typeof parsed.pwa.total_downloads === 'number'
+    ) {
+      return { ...parsed, backend: 'local-file-dev' };
+    }
+  } catch {
+    // Initialize file at 0 on first run
+  }
+  const initial = makeDefaultSnapshot('local-file-dev');
+  await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
+  await fs.writeFile(LOCAL_STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
+  return initial;
+}
+
+async function readLocalCounters(): Promise<CountersSnapshot> {
+  return withLocalLock(() => readOrInitLocalFile());
+}
+
+async function incrementLocalCounter(type: CounterType): Promise<CountersSnapshot> {
+  return withLocalLock(async () => {
+    const snapshot = await readOrInitLocalFile();
+    const target = type === 'apk' ? snapshot.apk : snapshot.pwa;
+    target.total_downloads += INCREMENT_STEP;
+    target.updated_at = new Date().toISOString();
+
+    const tempPath = `${LOCAL_STORE_PATH}.${Date.now()}.tmp`;
+    await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
+    await fs.writeFile(tempPath, JSON.stringify(snapshot, null, 2), 'utf8');
+    await fs.rename(tempPath, LOCAL_STORE_PATH);
+    return snapshot;
+  });
+}
+
+function isProductionWithoutDb(): boolean {
+  return Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+}
+
+async function getCounters(): Promise<CountersSnapshot> {
+  const supabase = getSupabaseConfig();
+  if (supabase) return readSupabaseCounters(supabase);
+
+  const redis = getRedisConfig();
+  if (redis) return readRedisCounters(redis);
+
+  if (isProductionWithoutDb()) {
+    throw new Error('Database connection unavailable.');
+  }
+
+  return readLocalCounters();
+}
+
+async function incrementCounter(type: CounterType): Promise<CountersSnapshot> {
+  const supabase = getSupabaseConfig();
+  if (supabase) return incrementSupabaseCounter(supabase, type);
+
+  const redis = getRedisConfig();
+  if (redis) return incrementRedisCounter(redis, type);
+
+  if (isProductionWithoutDb()) {
+    throw new Error('Database connection unavailable.');
+  }
+
+  return incrementLocalCounter(type);
+}
+
+// ---------------------------------------------------------------------------
+// Request Helpers & Handler
+// ---------------------------------------------------------------------------
 function getClientIp(req: ApiRequest): string {
   const forwarded = req.headers['x-forwarded-for'];
   const first = Array.isArray(forwarded) ? forwarded[0] : forwarded;
@@ -78,86 +410,93 @@ function parseBody(rawBody: unknown): { type?: unknown; requestId?: unknown } {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  const method = (req.method ?? 'GET').toUpperCase();
+  try {
+    const method = (req.method ?? 'GET').toUpperCase();
 
-  if (method === 'GET') {
-    try {
-      const snapshot = await getCounters();
-      return sendJson(res, 200, {
-        ok: true,
-        backend: snapshot.backend,
-        step: APK_DISPLAY_MULTIPLIER,
-        apk: snapshot.apk,
-        pwa: snapshot.pwa,
-      });
-    } catch {
-      return sendJson(res, 503, {
-        ok: false,
-        error: 'Unable to retrieve download statistics right now.',
-      });
+    if (method === 'GET') {
+      try {
+        const snapshot = await getCounters();
+        return sendJson(res, 200, {
+          ok: true,
+          backend: snapshot.backend,
+          step: INCREMENT_STEP,
+          apk: snapshot.apk,
+          pwa: snapshot.pwa,
+        });
+      } catch {
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'Unable to retrieve download statistics right now.',
+        });
+      }
     }
+
+    if (method === 'POST') {
+      const parsed = parseBody(req.body);
+      const type = parsed.type;
+      if (type !== 'apk' && type !== 'pwa') {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Invalid download type.',
+        });
+      }
+
+      const requestId =
+        typeof parsed.requestId === 'string' ? parsed.requestId.trim().slice(0, 80) : '';
+      if (!requestId || requestId.length < 8) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Invalid tracking request identifier.',
+        });
+      }
+
+      pruneRecentRequests();
+      const dedupKey = `${type}:${requestId}`;
+      const existing = recentRequests.get(dedupKey);
+      if (existing) {
+        return sendJson(res, 200, existing.payload);
+      }
+
+      const clientIp = getClientIp(req);
+      if (isRateLimited(clientIp)) {
+        return sendJson(res, 429, {
+          ok: false,
+          error: 'Too many requests. Please wait a moment.',
+        });
+      }
+
+      try {
+        const snapshot = await incrementCounter(type as CounterType);
+        const responsePayload = {
+          ok: true,
+          backend: snapshot.backend,
+          step: INCREMENT_STEP,
+          updatedType: type,
+          apk: snapshot.apk,
+          pwa: snapshot.pwa,
+        };
+        recentRequests.set(dedupKey, {
+          timestamp: Date.now(),
+          payload: responsePayload,
+        });
+        return sendJson(res, 200, responsePayload);
+      } catch {
+        return sendJson(res, 503, {
+          ok: false,
+          error: 'Unable to update download statistics right now.',
+        });
+      }
+    }
+
+    res.setHeader('Allow', 'GET, POST');
+    return sendJson(res, 405, {
+      ok: false,
+      error: `Method ${method} not allowed.`,
+    });
+  } catch {
+    return sendJson(res, 500, {
+      ok: false,
+      error: 'Unexpected server error.',
+    });
   }
-
-  if (method === 'POST') {
-    const parsed = parseBody(req.body);
-    const type = parsed.type;
-    if (type !== 'apk' && type !== 'pwa') {
-      return sendJson(res, 400, {
-        ok: false,
-        error: 'Invalid download type.',
-      });
-    }
-
-    const requestId =
-      typeof parsed.requestId === 'string' ? parsed.requestId.trim().slice(0, 80) : '';
-    if (!requestId || requestId.length < 8) {
-      return sendJson(res, 400, {
-        ok: false,
-        error: 'Invalid tracking request identifier.',
-      });
-    }
-
-    pruneRecentRequests();
-    const dedupKey = `${type}:${requestId}`;
-    const existing = recentRequests.get(dedupKey);
-    if (existing) {
-      return sendJson(res, 200, existing.payload);
-    }
-
-    const clientIp = getClientIp(req);
-    if (isRateLimited(clientIp)) {
-      return sendJson(res, 429, {
-        ok: false,
-        error: 'Too many requests. Please wait a moment.',
-      });
-    }
-
-    try {
-      const snapshot = await incrementCounter(type as CounterType);
-      const responsePayload = {
-        ok: true,
-        backend: snapshot.backend,
-        step: APK_DISPLAY_MULTIPLIER,
-        updatedType: type,
-        apk: snapshot.apk,
-        pwa: snapshot.pwa,
-      };
-      recentRequests.set(dedupKey, {
-        timestamp: Date.now(),
-        payload: responsePayload,
-      });
-      return sendJson(res, 200, responsePayload);
-    } catch {
-      return sendJson(res, 503, {
-        ok: false,
-        error: 'Unable to update download statistics right now.',
-      });
-    }
-  }
-
-  res.setHeader('Allow', 'GET, POST');
-  return sendJson(res, 405, {
-    ok: false,
-    error: `Method ${method} not allowed.`,
-  });
 }
