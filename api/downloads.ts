@@ -7,6 +7,8 @@ export type CounterRecordId = 'android-apk' | 'pwa-install';
 interface CounterRecord {
   id: CounterRecordId;
   counter_type: CounterType;
+  baseline_count: number;
+  actual_downloads: number;
   total_downloads: number;
   created_at: string;
   updated_at: string;
@@ -20,6 +22,8 @@ interface CountersSnapshot {
 
 interface SupabaseStatsRow {
   id: string;
+  baseline_count?: number;
+  actual_downloads?: number;
   total_downloads: number;
   created_at: string;
   updated_at: string;
@@ -38,8 +42,9 @@ interface ApiResponse {
   end: (chunk?: string) => void;
 }
 
-const INCREMENT_STEP = 1;
-const INITIAL_DOWNLOADS = 0;
+const APK_BASELINE_COUNT = 6000;
+const APK_DISPLAY_MULTIPLIER = 2;
+const PWA_BASELINE_COUNT = 0;
 
 const RATE_WINDOW_MS = 60_000;
 const MAX_POSTS_PER_WINDOW = 30;
@@ -47,6 +52,14 @@ const DEDUP_TTL_MS = 60_000;
 
 const ipPostTimestamps = new Map<string, number[]>();
 const recentRequests = new Map<string, { timestamp: number; payload: unknown }>();
+
+function computeDisplayedTotal(type: CounterType, actualDownloads: number): number {
+  const safeActual = Math.max(0, Math.floor(actualDownloads));
+  if (type === 'apk') {
+    return APK_BASELINE_COUNT + safeActual * APK_DISPLAY_MULTIPLIER;
+  }
+  return PWA_BASELINE_COUNT + safeActual;
+}
 
 function toRecordId(type: CounterType): CounterRecordId {
   return type === 'apk' ? 'android-apk' : 'pwa-install';
@@ -59,14 +72,18 @@ function makeDefaultSnapshot(backend: CountersSnapshot['backend']): CountersSnap
     apk: {
       id: 'android-apk',
       counter_type: 'apk',
-      total_downloads: INITIAL_DOWNLOADS,
+      baseline_count: APK_BASELINE_COUNT,
+      actual_downloads: 0,
+      total_downloads: APK_BASELINE_COUNT,
       created_at: now,
       updated_at: now,
     },
     pwa: {
       id: 'pwa-install',
       counter_type: 'pwa',
-      total_downloads: INITIAL_DOWNLOADS,
+      baseline_count: PWA_BASELINE_COUNT,
+      actual_downloads: 0,
+      total_downloads: PWA_BASELINE_COUNT,
       created_at: now,
       updated_at: now,
     },
@@ -95,10 +112,17 @@ function getSupabaseConfig() {
 }
 
 function mapSupabaseRow(row: SupabaseStatsRow, type: CounterType): CounterRecord {
+  const baseline = type === 'apk' ? APK_BASELINE_COUNT : PWA_BASELINE_COUNT;
+  const actual = Math.max(0, Number(row.actual_downloads ?? 0));
   return {
     id: toRecordId(type),
     counter_type: type,
-    total_downloads: Math.max(0, Number(row.total_downloads ?? 0)),
+    baseline_count: Number(row.baseline_count ?? baseline),
+    actual_downloads: actual,
+    total_downloads:
+      typeof row.actual_downloads === 'number'
+        ? computeDisplayedTotal(type, actual)
+        : Math.max(baseline, Number(row.total_downloads ?? baseline)),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -111,7 +135,6 @@ async function supabaseFetch(
 ) {
   const headers = new Headers(init.headers);
   headers.set('apikey', cfg.serviceRoleKey);
-  // Legacy JWT service_role keys use Bearer auth; modern sb_secret_* keys use apikey only.
   if (cfg.serviceRoleKey.startsWith('eyJ')) {
     headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
   }
@@ -140,7 +163,7 @@ async function readSupabaseCounters(cfg: {
 }): Promise<CountersSnapshot> {
   const rows = (await supabaseFetch(
     cfg,
-    '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+    '/rest/v1/download_stats?select=id,baseline_count,actual_downloads,total_downloads,created_at,updated_at'
   )) as SupabaseStatsRow[];
 
   let apkRow = rows.find((r) => r.id === 'android-apk');
@@ -148,8 +171,22 @@ async function readSupabaseCounters(cfg: {
 
   if (!apkRow || !pwaRow) {
     const missing = [
-      !apkRow ? { id: 'android-apk', total_downloads: INITIAL_DOWNLOADS } : null,
-      !pwaRow ? { id: 'pwa-install', total_downloads: INITIAL_DOWNLOADS } : null,
+      !apkRow
+        ? {
+            id: 'android-apk',
+            baseline_count: APK_BASELINE_COUNT,
+            actual_downloads: 0,
+            total_downloads: APK_BASELINE_COUNT,
+          }
+        : null,
+      !pwaRow
+        ? {
+            id: 'pwa-install',
+            baseline_count: PWA_BASELINE_COUNT,
+            actual_downloads: 0,
+            total_downloads: PWA_BASELINE_COUNT,
+          }
+        : null,
     ].filter(Boolean);
 
     if (missing.length > 0) {
@@ -160,7 +197,7 @@ async function readSupabaseCounters(cfg: {
       });
       const refreshed = (await supabaseFetch(
         cfg,
-        '/rest/v1/download_stats?select=id,total_downloads,created_at,updated_at'
+        '/rest/v1/download_stats?select=id,baseline_count,actual_downloads,total_downloads,created_at,updated_at'
       )) as SupabaseStatsRow[];
       apkRow = refreshed.find((r) => r.id === 'android-apk');
       pwaRow = refreshed.find((r) => r.id === 'pwa-install');
@@ -234,13 +271,13 @@ async function redisCommand(
   return data.result;
 }
 
-const REDIS_APK_KEY = 'biblenova:download_stats:android-apk:actual';
-const REDIS_PWA_KEY = 'biblenova:download_stats:pwa-install:actual';
+const REDIS_APK_ACTUAL_KEY = 'biblenova:download_stats:android-apk:actual';
+const REDIS_PWA_ACTUAL_KEY = 'biblenova:download_stats:pwa-install:actual';
 
 async function ensureRedisSeeded(cfg: { url: string; token: string }) {
   await Promise.all([
-    redisCommand(cfg, ['SETNX', REDIS_APK_KEY, INITIAL_DOWNLOADS]),
-    redisCommand(cfg, ['SETNX', REDIS_PWA_KEY, INITIAL_DOWNLOADS]),
+    redisCommand(cfg, ['SETNX', REDIS_APK_ACTUAL_KEY, 0]),
+    redisCommand(cfg, ['SETNX', REDIS_PWA_ACTUAL_KEY, 0]),
   ]);
 }
 
@@ -250,23 +287,29 @@ async function readRedisCounters(cfg: {
 }): Promise<CountersSnapshot> {
   await ensureRedisSeeded(cfg);
   const [apkRaw, pwaRaw] = await Promise.all([
-    redisCommand(cfg, ['GET', REDIS_APK_KEY]),
-    redisCommand(cfg, ['GET', REDIS_PWA_KEY]),
+    redisCommand(cfg, ['GET', REDIS_APK_ACTUAL_KEY]),
+    redisCommand(cfg, ['GET', REDIS_PWA_ACTUAL_KEY]),
   ]);
+  const apkActual = Math.max(0, Number(apkRaw ?? 0));
+  const pwaActual = Math.max(0, Number(pwaRaw ?? 0));
   const now = new Date().toISOString();
   return {
     backend: 'upstash-redis',
     apk: {
       id: 'android-apk',
       counter_type: 'apk',
-      total_downloads: Math.max(0, Number(apkRaw ?? INITIAL_DOWNLOADS)),
+      baseline_count: APK_BASELINE_COUNT,
+      actual_downloads: apkActual,
+      total_downloads: computeDisplayedTotal('apk', apkActual),
       created_at: now,
       updated_at: now,
     },
     pwa: {
       id: 'pwa-install',
       counter_type: 'pwa',
-      total_downloads: Math.max(0, Number(pwaRaw ?? INITIAL_DOWNLOADS)),
+      baseline_count: PWA_BASELINE_COUNT,
+      actual_downloads: pwaActual,
+      total_downloads: computeDisplayedTotal('pwa', pwaActual),
       created_at: now,
       updated_at: now,
     },
@@ -278,8 +321,8 @@ async function incrementRedisCounter(
   type: CounterType
 ): Promise<CountersSnapshot> {
   await ensureRedisSeeded(cfg);
-  const key = type === 'apk' ? REDIS_APK_KEY : REDIS_PWA_KEY;
-  await redisCommand(cfg, ['INCRBY', key, INCREMENT_STEP]);
+  const key = type === 'apk' ? REDIS_APK_ACTUAL_KEY : REDIS_PWA_ACTUAL_KEY;
+  await redisCommand(cfg, ['INCR', key]);
   return readRedisCounters(cfg);
 }
 
@@ -304,15 +347,26 @@ async function readOrInitLocalFile(): Promise<CountersSnapshot> {
     const parsed = JSON.parse(raw) as CountersSnapshot;
     if (
       parsed?.apk &&
-      typeof parsed.apk.total_downloads === 'number' &&
-      !('baseline_count' in parsed.apk) &&
+      typeof parsed.apk.actual_downloads === 'number' &&
+      parsed.apk.baseline_count === APK_BASELINE_COUNT &&
       parsed?.pwa &&
-      typeof parsed.pwa.total_downloads === 'number'
+      typeof parsed.pwa.actual_downloads === 'number'
     ) {
-      return { ...parsed, backend: 'local-file-dev' };
+      return {
+        ...parsed,
+        backend: 'local-file-dev',
+        apk: {
+          ...parsed.apk,
+          total_downloads: computeDisplayedTotal('apk', parsed.apk.actual_downloads),
+        },
+        pwa: {
+          ...parsed.pwa,
+          total_downloads: computeDisplayedTotal('pwa', parsed.pwa.actual_downloads),
+        },
+      };
     }
   } catch {
-    // Initialize file at 0 on first run
+    // Initialize file at baseline 6000 (actual 0) on first run
   }
   const initial = makeDefaultSnapshot('local-file-dev');
   await fs.mkdir(path.dirname(LOCAL_STORE_PATH), { recursive: true });
@@ -328,7 +382,8 @@ async function incrementLocalCounter(type: CounterType): Promise<CountersSnapsho
   return withLocalLock(async () => {
     const snapshot = await readOrInitLocalFile();
     const target = type === 'apk' ? snapshot.apk : snapshot.pwa;
-    target.total_downloads += INCREMENT_STEP;
+    target.actual_downloads += 1;
+    target.total_downloads = computeDisplayedTotal(type, target.actual_downloads);
     target.updated_at = new Date().toISOString();
 
     const tempPath = `${LOCAL_STORE_PATH}.${Date.now()}.tmp`;
@@ -440,7 +495,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return sendJson(res, 200, {
           ok: true,
           backend: snapshot.backend,
-          step: INCREMENT_STEP,
+          step: APK_DISPLAY_MULTIPLIER,
           apk: snapshot.apk,
           pwa: snapshot.pwa,
         });
@@ -493,7 +548,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const responsePayload = {
           ok: true,
           backend: snapshot.backend,
-          step: INCREMENT_STEP,
+          step: APK_DISPLAY_MULTIPLIER,
           updatedType: type,
           apk: snapshot.apk,
           pwa: snapshot.pwa,

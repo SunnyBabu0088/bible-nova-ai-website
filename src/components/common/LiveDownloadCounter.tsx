@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 
 function useAnimatedNumber(target: number | null, durationMs = 550): number | null {
@@ -57,8 +57,19 @@ function useAnimatedNumber(target: number | null, durationMs = 550): number | nu
 }
 
 export function LiveDownloadCounter() {
-  const { apkCount, isLoading, isAvailable } = useDownloadCounter();
+  const { apkCount, isLoading, isAvailable, refreshCounts } = useDownloadCounter();
   const animatedApkCount = useAnimatedNumber(apkCount);
+  const [retrying, setRetrying] = useState(false);
+
+  const handleRetry = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      await refreshCounts();
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <div
@@ -94,15 +105,21 @@ export function LiveDownloadCounter() {
 
         <div className="mt-4 min-h-[3.25rem] flex items-center justify-center">
           {isLoading ? (
-            <div className="h-10 w-28 animate-pulse rounded-xl bg-white/10" />
+            <div className="h-10 w-36 animate-pulse rounded-xl bg-white/10" />
           ) : isAvailable && animatedApkCount !== null ? (
             <div className="font-display text-4xl font-extrabold tracking-tight gradient-text-gold sm:text-5xl tabular-nums">
-              {animatedApkCount.toLocaleString()}
+              {animatedApkCount.toLocaleString()}+
             </div>
           ) : (
-            <div className="font-display text-2xl font-bold tracking-tight text-slate-300">
-              &mdash;
-            </div>
+            <button
+              type="button"
+              onClick={handleRetry}
+              disabled={retrying}
+              className="inline-flex items-center gap-2 rounded-xl border border-violet-400/30 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-amber-200 ${retrying ? 'animate-spin' : ''}`} />
+              <span>{retrying ? 'Syncing stats...' : 'Sync Live Count'}</span>
+            </button>
           )}
         </div>
 
@@ -110,9 +127,7 @@ export function LiveDownloadCounter() {
           Total APK Downloads
         </p>
         <p className="mt-1 text-xs text-slate-300">
-          {isAvailable
-            ? 'Your Personal Bible Study Companion.'
-            : 'Live count temporarily unavailable.'}
+          Your Personal Bible Study Companion.
         </p>
       </div>
     </div>
