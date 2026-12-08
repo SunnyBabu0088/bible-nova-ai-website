@@ -214,12 +214,13 @@ async function readSupabaseCounters(cfg: {
 
 async function incrementSupabaseCounter(
   cfg: { url: string; serviceRoleKey: string },
-  type: CounterType
+  type: CounterType,
+  requestId: string
 ): Promise<CountersSnapshot> {
   const targetId = toRecordId(type);
   const updatedRows = (await supabaseFetch(cfg, '/rest/v1/rpc/increment_download_stats', {
     method: 'POST',
-    body: JSON.stringify({ target_id: targetId }),
+    body: JSON.stringify({ target_id: targetId, p_request_id: requestId }),
   })) as SupabaseStatsRow[];
 
   const snapshot = await readSupabaseCounters(cfg);
@@ -414,9 +415,9 @@ async function getCounters(): Promise<CountersSnapshot> {
   return readLocalCounters();
 }
 
-async function incrementCounter(type: CounterType): Promise<CountersSnapshot> {
+async function incrementCounter(type: CounterType, requestId: string): Promise<CountersSnapshot> {
   const supabase = getSupabaseConfig();
-  if (supabase) return incrementSupabaseCounter(supabase, type);
+  if (supabase) return incrementSupabaseCounter(supabase, type, requestId);
 
   const redis = getRedisConfig();
   if (redis) return incrementRedisCounter(redis, type);
@@ -544,7 +545,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       try {
-        const snapshot = await incrementCounter(type as CounterType);
+        const snapshot = await incrementCounter(type as CounterType, requestId);
         const responsePayload = {
           ok: true,
           backend: snapshot.backend,

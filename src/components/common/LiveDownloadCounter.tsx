@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import { AlertCircle, Download, RefreshCw } from 'lucide-react';
 import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 
 function useAnimatedNumber(target: number | null, durationMs = 550): number | null {
@@ -57,17 +57,17 @@ function useAnimatedNumber(target: number | null, durationMs = 550): number | nu
 }
 
 export function LiveDownloadCounter() {
-  const { apkCount, isLoading, isAvailable, refreshCounts } = useDownloadCounter();
+  const { apkCount, isLoading, isAvailable, errorMessage, refreshCounts } = useDownloadCounter();
   const animatedApkCount = useAnimatedNumber(apkCount);
-  const [retrying, setRetrying] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
-  const handleRetry = async () => {
-    if (retrying) return;
-    setRetrying(true);
+  const handleManualSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
     try {
       await refreshCounts();
     } finally {
-      setRetrying(false);
+      setSyncing(false);
     }
   };
 
@@ -103,32 +103,39 @@ export function LiveDownloadCounter() {
           </span>
         </div>
 
+        {/* Prominent Counter Value / Loading / Clear Error */}
         <div className="mt-4 min-h-[3.25rem] flex items-center justify-center">
           {isLoading ? (
-            <div className="h-10 w-36 animate-pulse rounded-xl bg-white/10" />
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
+              <RefreshCw className="h-4 w-4 animate-spin text-violet-300" />
+              <span>Loading live downloads...</span>
+            </div>
           ) : isAvailable && animatedApkCount !== null ? (
             <div className="font-display text-4xl font-extrabold tracking-tight gradient-text-gold sm:text-5xl tabular-nums">
               {animatedApkCount.toLocaleString()}+
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={handleRetry}
-              disabled={retrying}
-              className="inline-flex items-center gap-2 rounded-xl border border-violet-400/30 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-amber-200 ${retrying ? 'animate-spin' : ''}`} />
-              <span>{retrying ? 'Syncing stats...' : 'Sync Live Count'}</span>
-            </button>
+            <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-400/10 px-3.5 py-2 text-xs font-medium text-amber-100">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>{errorMessage || 'Unable to load live count from database.'}</span>
+            </div>
           )}
         </div>
 
-        <p className="mt-2 text-sm font-semibold tracking-wide text-white">
-          Total APK Downloads
+        <p className="mt-2 text-xs font-bold uppercase tracking-[0.16em] text-slate-200">
+          TOTAL APK DOWNLOADS
         </p>
-        <p className="mt-1 text-xs text-slate-300">
-          Your Personal Bible Study Companion.
-        </p>
+
+        {/* Optional manual refresh button */}
+        <button
+          type="button"
+          onClick={handleManualSync}
+          disabled={syncing || isLoading}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-violet-400/35 hover:bg-white/10 hover:text-white disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3 w-3 text-amber-200 ${syncing ? 'animate-spin' : ''}`} />
+          <span>{syncing ? 'Syncing...' : 'Sync Live Count'}</span>
+        </button>
       </div>
     </div>
   );
