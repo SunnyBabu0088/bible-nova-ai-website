@@ -4,7 +4,6 @@ import { Download, Loader2, Menu, X } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo';
 import { siteConfig } from '../../config/siteConfig';
 import { useApkMetadata } from '../../hooks/useApkMetadata';
-import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 import { useToast } from '../../hooks/useToast';
 import { triggerVerifiedApkDownload } from '../../utils/apkDownload';
 
@@ -49,7 +48,6 @@ export function Navbar() {
   const location = useLocation();
   const { showToast } = useToast();
   const apkMeta = useApkMetadata();
-  const { trackApkDownload } = useDownloadCounter();
 
   const {
     ANDROID_APK_URL,
@@ -92,7 +90,6 @@ export function Navbar() {
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: apkMeta.formattedSize || ANDROID_APK_SIZE,
-        trackApkDownload,
         showToast,
       });
     } finally {

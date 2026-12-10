@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Clock, Download, Loader2 } from 'lucide-react';
 import { siteConfig } from '../../config/siteConfig';
 import { useApkMetadata } from '../../hooks/useApkMetadata';
-import { useDownloadCounter } from '../../hooks/useDownloadCounter';
 import { useToast } from '../../hooks/useToast';
 import { triggerVerifiedApkDownload } from '../../utils/apkDownload';
 
@@ -20,7 +19,6 @@ export function ApkDownloadButton({
   const { showToast } = useToast();
   const [isStarting, setIsStarting] = useState(false);
   const apkMeta = useApkMetadata();
-  const { trackApkDownload } = useDownloadCounter();
 
   const {
     ANDROID_APK_URL,
@@ -45,7 +43,6 @@ export function ApkDownloadButton({
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: displaySize,
-        trackApkDownload,
         showToast,
       });
     } finally {

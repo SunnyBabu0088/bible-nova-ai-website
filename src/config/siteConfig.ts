@@ -50,8 +50,6 @@ export const siteConfig = {
     PLAY_STORE_URL: cleanString(env.VITE_PLAY_STORE_URL),
     // Only triggers countdown when set to a valid future ISO timestamp
     PLAY_STORE_LAUNCH_DATE: cleanString(env.VITE_PLAY_STORE_LAUNCH_DATE),
-    // Optional external serverless API base URL when static dist/ is hosted separately (e.g. Spaceship)
-    COUNTER_API_BASE_URL: cleanString(env.VITE_COUNTER_API_BASE_URL).replace(/\/+$/, ''),
   },
 
   // Contact & Notification integrations

@@ -6,7 +6,6 @@ interface TriggerApkDownloadOptions {
   appName: string;
   version: string;
   sizeLabel?: string;
-  trackApkDownload: () => Promise<{ ok: boolean; displayedCount?: number }>;
   showToast: (toast: { title: string; description?: string; variant: ToastVariant }) => void;
 }
 
@@ -28,12 +27,11 @@ export async function triggerVerifiedApkDownload({
   appName,
   version,
   sizeLabel,
-  trackApkDownload,
   showToast,
 }: TriggerApkDownloadOptions): Promise<boolean> {
   if (!url) return false;
 
-  // Validate legitimate existing APK before recording download event
+  // Verify the APK exists and is not an SPA HTML fallback before triggering download
   if (url.startsWith('/')) {
     try {
       const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
@@ -42,7 +40,7 @@ export async function triggerVerifiedApkDownload({
         showToast({
           variant: 'warning',
           title: 'Download unavailable',
-          description: 'The APK package could not be verified. Counter was not incremented.',
+          description: 'The APK package could not be verified. Please try again later.',
         });
         return false;
       }
@@ -55,9 +53,6 @@ export async function triggerVerifiedApkDownload({
       return false;
     }
   }
-
-  // Record download event on server -> atomic Firebase RTDB transaction -> return updated count
-  await trackApkDownload();
 
   // Initiate delivery of the original APK file
   startNativeBrowserDownload(url, filename);
