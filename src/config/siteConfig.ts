@@ -78,6 +78,12 @@ export const siteConfig = {
     ADSENSE_SLOT_ABOUT: cleanString(env.VITE_ADSENSE_SLOT_ABOUT),
   },
 
+  // Google Analytics 4 configuration
+  analytics: {
+    measurementId: cleanString(env.VITE_GA_MEASUREMENT_ID) || 'G-WW3FS715V7',
+    streamId: '16548920876',
+  },
+
   // Genuine testimonials only. Keep empty when none are verified.
   testimonials: [] as TestimonialItem[],
 } as const;

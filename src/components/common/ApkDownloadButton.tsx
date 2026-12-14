@@ -8,12 +8,14 @@ import { triggerVerifiedApkDownload } from '../../utils/apkDownload';
 interface ApkDownloadButtonProps {
   className?: string;
   compact?: boolean;
+  trackingSource?: string;
   onUnavailableClick?: () => void;
 }
 
 export function ApkDownloadButton({
   className = '',
   compact = false,
+  trackingSource = 'download_page',
   onUnavailableClick,
 }: ApkDownloadButtonProps) {
   const { showToast } = useToast();
@@ -43,6 +45,7 @@ export function ApkDownloadButton({
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: displaySize,
+        trackingSource,
         showToast,
       });
     } finally {

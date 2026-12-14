@@ -240,7 +240,7 @@ export function PlayStorePopup({ open, onClose }: PlayStorePopupProps) {
           ) : (
             <div className="mt-6 w-full space-y-2.5">
               {siteConfig.downloads.ANDROID_APK_URL && !playStoreUrl && (
-                <ApkDownloadButton compact />
+                <ApkDownloadButton compact trackingSource="playstore_modal" />
               )}
               <div className="flex w-full flex-col gap-2.5 sm:flex-row">
                 <button

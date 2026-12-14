@@ -1,3 +1,4 @@
+import { trackApkDownloadEvent } from './analytics';
 import type { ToastVariant } from '../hooks/useToast';
 
 interface TriggerApkDownloadOptions {
@@ -6,6 +7,7 @@ interface TriggerApkDownloadOptions {
   appName: string;
   version: string;
   sizeLabel?: string;
+  trackingSource?: string;
   showToast: (toast: { title: string; description?: string; variant: ToastVariant }) => void;
 }
 
@@ -27,6 +29,7 @@ export async function triggerVerifiedApkDownload({
   appName,
   version,
   sizeLabel,
+  trackingSource,
   showToast,
 }: TriggerApkDownloadOptions): Promise<boolean> {
   if (!url) return false;
@@ -53,6 +56,14 @@ export async function triggerVerifiedApkDownload({
       return false;
     }
   }
+
+  // Track verified APK download once in Google Analytics 4 before starting file delivery
+  trackApkDownloadEvent({
+    fileName: filename,
+    appVersion: version,
+    linkUrl: url,
+    source: trackingSource,
+  });
 
   // Initiate delivery of the original APK file
   startNativeBrowserDownload(url, filename);

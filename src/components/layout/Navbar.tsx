@@ -78,7 +78,10 @@ export function Navbar() {
     return () => window.removeEventListener('keydown', handleKey);
   }, [mobileOpen]);
 
-  const handleApkDownloadClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+  const handleApkDownloadClick = async (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    trackingSource: 'navbar_desktop' | 'navbar_mobile'
+  ) => {
     e.preventDefault();
     if (isDownloading) return;
 
@@ -90,6 +93,7 @@ export function Navbar() {
         appName: APP_DISPLAY_NAME,
         version: ANDROID_APK_VERSION,
         sizeLabel: apkMeta.formattedSize || ANDROID_APK_SIZE,
+        trackingSource,
         showToast,
       });
     } finally {
@@ -186,7 +190,7 @@ export function Navbar() {
             href={ANDROID_APK_URL}
             download={ANDROID_APK_FILENAME}
             type="application/vnd.android.package-archive"
-            onClick={handleApkDownloadClick}
+            onClick={(e) => handleApkDownloadClick(e, 'navbar_desktop')}
             aria-busy={isDownloading}
             className="group relative inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(245,197,99,0.26)] ring-1 ring-amber-300/45 transition-all duration-200 hover:-translate-y-0.5 hover:brightness-110 hover:shadow-[0_0_32px_rgba(245,197,99,0.45)] hover:ring-amber-200/75 active:translate-y-0"
           >
@@ -240,7 +244,7 @@ export function Navbar() {
             href={ANDROID_APK_URL}
             download={ANDROID_APK_FILENAME}
             type="application/vnd.android.package-archive"
-            onClick={handleApkDownloadClick}
+            onClick={(e) => handleApkDownloadClick(e, 'navbar_mobile')}
             aria-busy={isDownloading}
             className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_22px_rgba(245,197,99,0.28)] ring-1 ring-amber-300/45 transition hover:brightness-110"
           >

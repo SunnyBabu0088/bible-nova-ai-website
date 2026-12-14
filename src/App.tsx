@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { CookieConsentProvider } from './hooks/useCookieConsent';
 import { ToastProvider } from './hooks/useToast';
+import { GoogleAnalyticsTracker } from './components/common/GoogleAnalyticsTracker';
 import { Layout } from './components/layout/Layout';
 import { HomePage } from './pages/HomePage';
 import { AboutPage } from './pages/AboutPage';
@@ -42,6 +43,7 @@ export function App() {
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Layout>
+          <GoogleAnalyticsTracker />
         </BrowserRouter>
       </CookieConsentProvider>
     </ToastProvider>
