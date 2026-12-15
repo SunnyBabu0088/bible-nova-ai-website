@@ -78,10 +78,11 @@ export const siteConfig = {
     ADSENSE_SLOT_ABOUT: cleanString(env.VITE_ADSENSE_SLOT_ABOUT),
   },
 
-  // Google Analytics 4 configuration
+  // Google Analytics 4 & Google Tag Manager configuration
   analytics: {
     measurementId: cleanString(env.VITE_GA_MEASUREMENT_ID) || 'G-WW3FS715V7',
     streamId: '16548920876',
+    gtmContainerId: cleanString(env.VITE_GTM_CONTAINER_ID) || 'GTM-TVK4NGKB',
   },
 
   // Genuine testimonials only. Keep empty when none are verified.
